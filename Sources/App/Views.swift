@@ -12,10 +12,13 @@ struct IS250App: App {
 
 enum Theme {
     static let accent = Color(red: 0.24, green: 0.55, blue: 1.0)
-    static let card = Color(white: 0.11)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let good = Color(red: 0.25, green: 0.80, blue: 0.55)
     static let warn = Color(red: 1.0, green: 0.69, blue: 0.13)
     static let bad = Color(red: 1.0, green: 0.30, blue: 0.26)
+    static func date(_ d: Date) -> String {
+        d.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "ro_RO")))
+    }
 }
 
 extension Level {
@@ -229,7 +232,7 @@ struct LastTripCard: View {
     var body: some View {
         Card {
             Text("Ultima tură").font(.footnote).foregroundStyle(.secondary)
-            Text(trip.start.formatted(date: .abbreviated, time: .shortened)).font(.headline)
+            Text(Theme.date(trip.start)).font(.headline)
             TripStats(trip: trip)
             CopyReportButton(trip: trip)
         }
@@ -241,7 +244,7 @@ struct TripStats: View {
     var body: some View {
         let km = trip.distance
         HStack(spacing: 12) {
-            Stat(label: "Durată", value: Analysis.f(trip.duration / 60, 0), unit: "min", size: 24)
+            Stat(label: "Durată", value: Analysis.f(trip.duration < 60 ? trip.duration : trip.duration / 60, 0), unit: trip.duration < 60 ? "s" : "min", size: 24)
             Stat(label: "Distanță", value: Analysis.f(km, 1), unit: "km", size: 24)
             Stat(label: "Consum", value: km > 0.5 ? Analysis.f(trip.fuelLitres / km * 100, 1) : "-", unit: "L/100", size: 24)
         }
@@ -345,6 +348,7 @@ struct TraceCard: View {
             }
             .chartXScale(domain: .automatic(includesZero: false))
             .chartXAxis(.hidden)
+            .chartYScale(domain: .automatic(includesZero: false))
             .frame(height: 110)
         }
     }
@@ -413,6 +417,7 @@ struct FinishedSheet: View {
                 }
                 .padding(16)
             }
+            .background(Color(uiColor: .systemGroupedBackground))
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
                     CopyReportButton(trip: trip)
@@ -458,7 +463,7 @@ struct TripRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(trip.start.formatted(date: .abbreviated, time: .shortened)).font(.headline)
+                Text(Theme.date(trip.start)).font(.headline)
                 if trip.demo { Text("demo").font(.caption).foregroundStyle(Theme.warn) }
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)

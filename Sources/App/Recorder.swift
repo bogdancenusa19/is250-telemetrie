@@ -244,7 +244,7 @@ final class Recorder: ObservableObject {
         guard !quiet, UIApplication.shared.applicationState != .active else { return }
         let c = UNMutableNotificationContent()
         c.title = "Motor oprit"
-        c.body = "Tura de \(Int(t.duration / 60)) min e salvată. Atinge pentru raport."
+        c.body = "Tura de \(max(1, Int(t.duration / 60))) min e salvată. Atinge pentru raport."
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: t.id.uuidString, content: c, trigger: nil))
     }
