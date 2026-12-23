@@ -32,3 +32,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v1.0.${{ github.run_number }}" IS250.ipa --title "IS250 1.0.${{ github.run_number }}" --notes "Instaleaza cu AltStore."
+
+  screenshots:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for simulator
+        run: |
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project IS250.xcodeproj -scheme IS250 -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build > sim.log || { grep -E "error:" sim.log; exit 1; }
+      - name: Take screenshots
+        run: |
+          UDID=$(xcrun simctl create shot "iPhone 15 Pro")
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/IS250.app
+          mkdir shots
+          for s in home live finished reports; do
+            xcrun simctl launch "$UDID" ro.bogdan.is250 -shot $s
+            sleep 40
+            xcrun simctl io "$UDID" screenshot shots/$s.png
+            xcrun simctl terminate "$UDID" ro.bogdan.is250
+            sips -Z 1400 shots/$s.png >/dev/null
+          done
+      - name: Push screenshots branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd shots && git init -q -b screenshots && git add . 
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "screenshots for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" screenshots

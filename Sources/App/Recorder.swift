@@ -1,9 +1,15 @@
 import SwiftUI
 import CoreBluetooth
+import UserNotifications
+
+enum Phase { case idle, connecting, recording, engineOff }
 
 final class Recorder: ObservableObject {
     @Published var status = "Neconectat"
-    @Published var active = false
+    @Published var phase = Phase.idle
+    @Published var finished: Trip?
+    @Published var lastMark: String?
+    var quiet = false // screenshot mode, no permission prompts
     @Published var found: [CBPeripheral] = []
     @Published var engine: Engine?
     @Published var live = Sample()
@@ -19,6 +25,7 @@ final class Recorder: ObservableObject {
     private var lastScan = Date()
     private var silent = 0
     private var scanRequested = false
+    private var offSince: Date?
 
     private let fast: [UInt8] = [0x0C, 0x0D, 0x11, 0x04, 0x0E, 0x10]
     private let slow: [[UInt8]] = [[0x05, 0x0F, 0x06, 0x07, 0x08, 0x09], [0x03, 0x23, 0x2E, 0x44, 0x34, 0x38],
@@ -30,7 +37,8 @@ final class Recorder: ObservableObject {
 
     func connect() {
         disconnect()
-        active = true; found = []
+        phase = .connecting; found = []
+        if !quiet { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         let b = BLEAdapter()
         b.onStatus = { [weak self] in self?.status = $0 }
         b.onFound = { [weak self] p in
@@ -38,7 +46,10 @@ final class Recorder: ObservableObject {
             self.found.append(p)
         }
         b.onReady = { [weak self] name in self?.initialise(demo: false, name: name) }
-        b.onLost = { [weak self] in self?.endTrip() }
+        b.onLost = { [weak self] in
+            self?.finishTrip()
+            self?.phase = .connecting
+        }
         ble = b; adapter = b
         b.scan()
     }
@@ -47,16 +58,16 @@ final class Recorder: ObservableObject {
 
     func demo() {
         disconnect()
-        active = true
+        phase = .connecting
         adapter = DemoAdapter()
         initialise(demo: true, name: "Simulator")
     }
 
     func disconnect() {
-        endTrip()
+        finishTrip()
         adapter?.stop()
         adapter = nil; ble = nil
-        active = false; found = []; status = "Neconectat"
+        phase = .idle; found = []; status = "Neconectat"
     }
 
     // MARK: ELM setup
@@ -87,7 +98,7 @@ final class Recorder: ObservableObject {
         }, then: { [weak self] in
             guard let self = self else { return }
             if self.supported.isEmpty {
-                self.status = "Masina nu raspunde. Pune contactul."
+                self.status = "Mașina nu răspunde. Pune contactul."
                 let gen = self.generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     if gen == self.generation { self.initialise(demo: demo, name: name) }
@@ -99,7 +110,8 @@ final class Recorder: ObservableObject {
             t.supported = self.supported.sorted().map { String(format: "%02X", $0) }
             self.engine = Engine(trip: t)
             self.startTime = Date(); self.lastSave = Date(); self.cycle = 0
-            self.status = demo ? "DEMO, date simulate" : "Inregistrez"
+            self.offSince = nil; self.silent = 0; self.phase = .recording
+            self.status = demo ? "Demo, date simulate" : "Înregistrez"
             UIApplication.shared.isIdleTimerDisabled = true
             self.scanFaults { self.poll() }
         })
@@ -153,10 +165,16 @@ final class Recorder: ObservableObject {
             for (k, x) in v { self.engine?.values[k] = x }
         }, then: { [weak self] in
             guard let self = self, self.engine != nil else { return }
-            if self.silent > 12 { // ignition off
-                self.endTrip()
-                self.initialise(demo: false, name: "adaptor")
-                return
+            if self.silent > 6 || (self.engine?.values[0x0C] ?? 0) < 300 {
+                let since = self.offSince ?? Date()
+                self.offSince = since
+                if Date().timeIntervalSince(since) > 8 { // engine stopped
+                    self.finishTrip()
+                    self.waitForStart(since: Date())
+                    return
+                }
+            } else {
+                self.offSince = nil
             }
             let t = Date().timeIntervalSince(self.startTime)
             self.engine?.tick(t)
@@ -168,8 +186,26 @@ final class Recorder: ObservableObject {
         })
     }
 
+    /// Engine is off: check every few seconds so the next start is recorded on its own.
+    private func waitForStart(since: Date) {
+        phase = .engineOff
+        status = "Motor oprit. Aștept pornirea."
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, gen == self.generation, let a = self.adapter else { return }
+            if Date().timeIntervalSince(since) > 600 { self.disconnect(); return }
+            a.send("010C", timeout: 2) { reply in
+                guard gen == self.generation else { return }
+                if (OBD.mode01(reply)[0x0C] ?? 0) > 300 { self.initialise(demo: false, name: "adaptor") }
+                else { self.waitForStart(since: since) }
+            }
+        }
+    }
+
     func mark(_ note: String) {
         engine?.mark(note, t: Date().timeIntervalSince(startTime))
+        lastMark = note
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.lastMark = nil }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         save()
     }
@@ -192,11 +228,25 @@ final class Recorder: ObservableObject {
         trips = files.compactMap { try? JSONDecoder().decode(Trip.self, from: Data(contentsOf: $0)) }.sorted { $0.start > $1.start }
     }
 
-    private func endTrip() {
+    private func finishTrip() {
         generation += 1
-        if engine != nil { save(); engine = nil; load() }
+        if let t = engine?.trip, t.samples.count > 10 {
+            save(); load()
+            finished = t
+            notifyFinished(t)
+        }
+        engine = nil
         live = Sample()
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func notifyFinished(_ t: Trip) {
+        guard !quiet, UIApplication.shared.applicationState != .active else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "Motor oprit"
+        c.body = "Tura de \(Int(t.duration / 60)) min e salvată. Atinge pentru raport."
+        c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: t.id.uuidString, content: c, trigger: nil))
     }
 
     func delete(_ t: Trip) {

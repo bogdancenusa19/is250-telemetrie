@@ -74,11 +74,11 @@ enum Analysis {
         if let c = last.coolant {
             let cold = secondsColdHighRPM(s)
             if c < 70 {
-                out.append(Insight(level: .warn, title: "Incalzire", value: "\(f(c, 0)) °C",
-                    detail: "Motor rece, tine-l sub 3500 rpm. Peste prag la rece: \(cold) s."))
+                out.append(Insight(level: .warn, title: "Încălzire", value: "\(f(c, 0)) °C",
+                    detail: "Motor rece, ține-l sub 3500 rpm. Peste prag la rece: \(cold) s."))
             } else {
-                let w = warmupSeconds(s).map { "80 °C dupa \(f($0 / 60, 1)) min. " } ?? ""
-                out.append(Insight(level: c > 102 ? .bad : (cold > 5 ? .warn : .good), title: "Temperatura", value: "\(f(c, 0)) °C",
+                let w = warmupSeconds(s).map { "80 °C după \(f($0 / 60, 1)) min. " } ?? ""
+                out.append(Insight(level: c > 102 ? .bad : (cold > 5 ? .warn : .good), title: "Temperatură", value: "\(f(c, 0)) °C",
                     detail: w + "Peste 3500 rpm cu motorul rece: \(cold) s."))
             }
         }
@@ -89,43 +89,43 @@ enum Analysis {
             let gap = zones.map { abs($0.bank1 - $0.bank2) }.max() ?? 0
             let level: Level = worst > 15 || gap > 10 ? .bad : (worst > 10 || gap > 5 ? .warn : .good)
             let z = zones[0]
-            out.append(Insight(level: level, title: "Amestec pe banci", value: "B1 \(f(z.bank1))%  B2 \(f(z.bank2))%",
-                detail: gap > 5 ? "Diferenta mare intre banci: injector, admisie sau vacuum pe o parte."
-                    : (worst > 10 ? "Ambele banci corecteaza mult: verifica MAF-ul mutat si etanseitatea admisiei." : "Corectiile sunt in limite.")))
+            out.append(Insight(level: level, title: "Amestec pe bănci", value: "B1 \(f(z.bank1))%  B2 \(f(z.bank2))%",
+                detail: gap > 5 ? "Diferență mare între bănci: injector, admisie sau vacuum pe o parte."
+                    : (worst > 10 ? "Ambele bănci corectează mult: verifică MAF-ul mutat și etanșeitatea admisiei." : "Corecțiile sunt în limite.")))
         } else {
-            out.append(Insight(level: .info, title: "Amestec pe banci", value: "astept date", detail: "Se masoara doar cu motorul cald si in bucla inchisa."))
+            out.append(Insight(level: .info, title: "Amestec pe bănci", value: "aștept date", detail: "Se măsoară doar cu motorul cald și în buclă închisă."))
         }
 
         let drops = trip.events.filter { $0.kind == "avans" }
         let inZone = drops.filter { ($0.context.last?.rpm ?? 0) >= 1650 && ($0.context.last?.rpm ?? 0) <= 2200 }.count
         out.append(Insight(level: inZone >= 3 ? .warn : (drops.count > 5 ? .info : .good), title: "Aprindere",
-            value: "\(drops.count) caderi de avans", detail: "\(inZone) in zona 1800-2000 rpm, unde apare zanganitul. Avansul singur nu dovedeste detonatia."))
+            value: "\(drops.count) căderi de avans", detail: "\(inZone) în zona 1800-2000 rpm, unde apare zăngănitul. Avansul singur nu dovedește detonația."))
 
         let ve = s.compactMap(volumetricEfficiency)
         if let best = ve.max(), ve.count >= 3 {
-            out.append(Insight(level: best < 75 ? .warn : .info, title: "Respiratie motor", value: "\(f(best, 0))% VE maxim",
-                detail: "Cat aer trage fata de teoretic la clapeta mare. Sub ~80% la 4000+ rpm merita investigat (carbon, MAF)."))
+            out.append(Insight(level: best < 75 ? .warn : .info, title: "Respirație motor", value: "\(f(best, 0))% VE maxim",
+                detail: "Cât aer trage față de teoretic la clapetă mare. Sub ~80% la 4000+ rpm merită investigat (carbon, MAF)."))
         } else {
-            out.append(Insight(level: .info, title: "Respiratie motor", value: "-", detail: "Apare dupa o acceleratie la podea, peste 2500 rpm."))
+            out.append(Insight(level: .info, title: "Respirație motor", value: "-", detail: "Apare după o accelerație la podea, peste 2500 rpm."))
         }
 
         if let peak = s.map({ $0.maf }).max(), peak > 40 {
-            out.append(Insight(level: .info, title: "Varf de aer", value: "\(f(peak, 0)) g/s",
+            out.append(Insight(level: .info, title: "Vârf de aer", value: "\(f(peak, 0)) g/s",
                 detail: "Aproximativ \(f(peak * 1.25, 0)) CP la motor, estimare din MAF."))
         }
 
         let rails = s.filter { $0.load > 75 }.compactMap { $0.rail }
         if let lo = rails.min(), let hi = rails.max() {
-            out.append(Insight(level: lo < 4 ? .warn : .info, title: "Presiune rampa (DI)", value: "\(f(lo))-\(f(hi)) MPa",
-                detail: "Min si max sub sarcina mare."))
+            out.append(Insight(level: lo < 4 ? .warn : .info, title: "Presiune rampă (DI)", value: "\(f(lo))-\(f(hi)) MPa",
+                detail: "Min și max sub sarcină mare."))
         }
 
         if let iat = last.iat, let amb = last.ambient {
             out.append(Insight(level: iat - amb > 30 ? .warn : .good, title: "Admisie CAI", value: "+\(f(iat - amb, 0)) °C",
-                detail: "Cat e aerul din admisie peste cel exterior."))
+                detail: "Cât e aerul din admisie peste cel exterior."))
         }
         if let v = last.volts {
-            out.append(Insight(level: v < 13.0 || v > 15.0 ? .warn : .good, title: "Incarcare", value: "\(f(v, 2)) V", detail: "Tensiune la ECU."))
+            out.append(Insight(level: v < 13.0 || v > 15.0 ? .warn : .good, title: "Încărcare", value: "\(f(v, 2)) V", detail: "Tensiune la ECU."))
         }
         return out
     }
