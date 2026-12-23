@@ -1,0 +1,201 @@
+import SwiftUI
+import CoreBluetooth
+
+final class Recorder: ObservableObject {
+    @Published var status = "Neconectat"
+    @Published var active = false
+    @Published var found: [CBPeripheral] = []
+    @Published var engine: Engine?
+    @Published var live = Sample()
+    @Published var trips: [Trip] = []
+
+    private var ble: BLEAdapter?
+    private var adapter: Adapter?
+    private var generation = 0
+    private var supported: Set<UInt8> = []
+    private var cycle = 0
+    private var startTime = Date()
+    private var lastSave = Date()
+    private var lastScan = Date()
+    private var silent = 0
+
+    private let fast: [UInt8] = [0x0C, 0x0D, 0x11, 0x04, 0x0E, 0x10]
+    private let slow: [[UInt8]] = [[0x05, 0x0F, 0x06, 0x07, 0x08, 0x09], [0x03, 0x23, 0x2E, 0x44, 0x34, 0x38],
+                                   [0x42, 0x46, 0x33, 0x3C, 0x3E, 0x15], [0x19, 0x24, 0x28]]
+
+    init() { load() }
+
+    // MARK: connection
+
+    func connect() {
+        disconnect()
+        active = true; found = []
+        let b = BLEAdapter()
+        b.onStatus = { [weak self] in self?.status = $0 }
+        b.onFound = { [weak self] p in
+            guard let self = self, !self.found.contains(where: { $0.identifier == p.identifier }) else { return }
+            self.found.append(p)
+        }
+        b.onReady = { [weak self] name in self?.initialise(demo: false, name: name) }
+        b.onLost = { [weak self] in self?.endTrip() }
+        ble = b; adapter = b
+        b.scan()
+    }
+
+    func pick(_ p: CBPeripheral) { found = []; ble?.connect(p) }
+
+    func demo() {
+        disconnect()
+        active = true
+        adapter = DemoAdapter()
+        initialise(demo: true, name: "Simulator")
+    }
+
+    func disconnect() {
+        endTrip()
+        adapter?.stop()
+        adapter = nil; ble = nil
+        active = false; found = []; status = "Neconectat"
+    }
+
+    // MARK: ELM setup
+
+    private func run(_ commands: [String], timeout: Double = 3, _ each: @escaping (String, String) -> Void, then: @escaping () -> Void) {
+        let gen = generation
+        var queue = commands
+        func next() {
+            guard gen == generation, let a = adapter else { return }
+            if queue.isEmpty { then(); return }
+            let c = queue.removeFirst()
+            a.send(c, timeout: c == "0100" ? 12 : timeout) { reply in
+                guard gen == self.generation else { return }
+                each(c, reply)
+                next()
+            }
+        }
+        next()
+    }
+
+    private func initialise(demo: Bool, name: String) {
+        generation += 1
+        found = []; supported = []; silent = 0
+        status = "Initializare \(name)..."
+        run(["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT2", "ATSP6", "0100", "0120", "0140"], { [weak self] cmd, reply in
+            guard cmd.hasPrefix("01"), let base = Int(cmd.dropFirst(2), radix: 16) else { return }
+            self?.supported.formUnion(OBD.supported(reply, base: base))
+        }, then: { [weak self] in
+            guard let self = self else { return }
+            if self.supported.isEmpty {
+                self.status = "Masina nu raspunde. Pune contactul."
+                let gen = self.generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    if gen == self.generation { self.initialise(demo: demo, name: name) }
+                }
+                return
+            }
+            var t = Trip()
+            t.demo = demo
+            t.supported = self.supported.sorted().map { String(format: "%02X", $0) }
+            self.engine = Engine(trip: t)
+            self.startTime = Date(); self.lastSave = Date(); self.cycle = 0
+            self.status = demo ? "DEMO, date simulate" : "Inregistrez"
+            UIApplication.shared.isIdleTimerDisabled = true
+            self.scanFaults { self.poll() }
+        })
+    }
+
+    // MARK: faults
+
+    func scanFaults(then: (() -> Void)? = nil) {
+        lastScan = Date()
+        var confirmed: [String] = [], pending: [String] = [], permanent: [String] = []
+        var misfires: [Int: [String]] = [:]
+        let commands = ["03", "07", "0A", "06A2", "06A3", "06A4", "06A5", "06A6", "06A7"]
+        run(commands, timeout: 4, { cmd, reply in
+            if cmd == "03" { confirmed = OBD.dtcs(reply, service: 0x43) }
+            else if cmd == "07" { pending = OBD.dtcs(reply, service: 0x47) }
+            else if cmd == "0A" { permanent = OBD.dtcs(reply, service: 0x4A) }
+            else {
+                for m in OBD.misfires(reply) {
+                    misfires[m.cylinder, default: []].append("\(m.average ? "medie 10 cicluri" : "ciclul curent") \(m.count)")
+                }
+            }
+        }, then: { [weak self] in
+            guard let self = self, self.engine != nil else { return }
+            self.engine?.trip.dtcConfirmed = confirmed
+            self.engine?.trip.dtcPending = pending
+            self.engine?.trip.dtcPermanent = permanent
+            self.engine?.trip.misfires = misfires.keys.sorted().map { "cil \($0): " + misfires[$0]!.joined(separator: ", ") }
+            self.engine?.trip.scanned = true
+            then?()
+        })
+    }
+
+    // MARK: polling, continues in the background because every reply triggers the next request
+
+    private func request(_ pids: [UInt8]) -> [String] {
+        let p = pids.filter { supported.contains($0) }
+        return p.isEmpty ? [] : ["01" + p.map { String(format: "%02X", $0) }.joined()]
+    }
+
+    private func poll() {
+        cycle += 1
+        let commands = request(fast) + request(slow[cycle % slow.count])
+        if commands.isEmpty { return }
+        run(commands, timeout: 1.5, { [weak self] _, reply in
+            guard let self = self else { return }
+            let v = OBD.mode01(reply)
+            if v.isEmpty { self.silent += 1; return }
+            self.silent = 0
+            for (k, x) in v { self.engine?.values[k] = x }
+        }, then: { [weak self] in
+            guard let self = self, self.engine != nil else { return }
+            if self.silent > 12 { // ignition off
+                self.endTrip()
+                self.initialise(demo: false, name: "adaptor")
+                return
+            }
+            let t = Date().timeIntervalSince(self.startTime)
+            self.engine?.tick(t)
+            self.live = self.engine!.snapshot(t)
+            if Date().timeIntervalSince(self.lastSave) > 30 { self.lastSave = Date(); self.save() }
+            if Date().timeIntervalSince(self.lastScan) > 600 { self.scanFaults { self.poll() } } else { self.poll() }
+        })
+    }
+
+    func mark(_ note: String) {
+        engine?.mark(note, t: Date().timeIntervalSince(startTime))
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        save()
+    }
+
+    // MARK: storage, everything stays on the phone
+
+    private var folder: URL {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ture")
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    private func save() {
+        guard let t = engine?.trip, t.samples.count > 10, let d = try? JSONEncoder().encode(t) else { return }
+        try? d.write(to: folder.appendingPathComponent(t.id.uuidString + ".json"), options: .atomic)
+    }
+
+    private func load() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        trips = files.compactMap { try? JSONDecoder().decode(Trip.self, from: Data(contentsOf: $0)) }.sorted { $0.start > $1.start }
+    }
+
+    private func endTrip() {
+        generation += 1
+        if engine != nil { save(); engine = nil; load() }
+        live = Sample()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func delete(_ t: Trip) {
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(t.id.uuidString + ".json"))
+        load()
+    }
+}
