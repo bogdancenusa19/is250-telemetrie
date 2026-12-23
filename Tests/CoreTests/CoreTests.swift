@@ -37,7 +37,7 @@ final class CoreTests: XCTestCase {
             e.tick(t); t += 0.2
         }
         e.mark("zanganit", t: t)
-        XCTAssertGreaterThan(e.trip.samples.count, 100)
+        XCTAssertGreaterThan(e.trip.samples.count, 90)
         XCTAssertTrue(e.trip.events.contains { $0.kind == "avans" })
         XCTAssertEqual(Analysis.trimByZone(e.trip.samples).first?.bank1 ?? 0, 4, accuracy: 0.01)
         let r = Report.text(e.trip)

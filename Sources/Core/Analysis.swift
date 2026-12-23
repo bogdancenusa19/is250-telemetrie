@@ -38,7 +38,8 @@ enum Analysis {
 
     static func trimRows(_ samples: [Sample], _ groups: [(String, (Sample) -> Bool)]) -> [TrimRow] {
         let valid = samples.filter(closedLoop)
-        return groups.compactMap { label, test in
+        return groups.compactMap { pair -> TrimRow? in
+            let (label, test) = pair
             let g = valid.filter(test)
             guard g.count >= 5, let a = avg(g.compactMap { $0.trim1 }), let b = avg(g.compactMap { $0.trim2 }) else { return nil }
             return TrimRow(label: label, seconds: g.count, bank1: a, bank2: b)

@@ -18,6 +18,7 @@ final class Recorder: ObservableObject {
     private var lastSave = Date()
     private var lastScan = Date()
     private var silent = 0
+    private var scanRequested = false
 
     private let fast: [UInt8] = [0x0C, 0x0D, 0x11, 0x04, 0x0E, 0x10]
     private let slow: [[UInt8]] = [[0x05, 0x0F, 0x06, 0x07, 0x08, 0x09], [0x03, 0x23, 0x2E, 0x44, 0x34, 0x38],
@@ -131,6 +132,8 @@ final class Recorder: ObservableObject {
         })
     }
 
+    func requestScan() { scanRequested = true }
+
     // MARK: polling, continues in the background because every reply triggers the next request
 
     private func request(_ pids: [UInt8]) -> [String] {
@@ -159,7 +162,9 @@ final class Recorder: ObservableObject {
             self.engine?.tick(t)
             self.live = self.engine!.snapshot(t)
             if Date().timeIntervalSince(self.lastSave) > 30 { self.lastSave = Date(); self.save() }
-            if Date().timeIntervalSince(self.lastScan) > 600 { self.scanFaults { self.poll() } } else { self.poll() }
+            if self.scanRequested || Date().timeIntervalSince(self.lastScan) > 600 {
+                self.scanRequested = false
+                self.scanFaults { self.poll() } } else { self.poll() }
         })
     }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import CoreBluetooth
 
 @main
 struct IS250App: App {
@@ -117,8 +118,7 @@ struct EngineView: View {
                             Text(all.isEmpty ? "Niciun cod de motor" : all.joined(separator: "  "))
                             ForEach(e.trip.misfires, id: \.self) { Text($0).font(.footnote) }
                         }
-                        Button("Scaneaza din nou la urmatoarea tura") { r.connect() }
-                            .disabled(e.trip.demo)
+                        Button("Scaneaza acum") { r.requestScan() }
                     }
                     Section { ReportButtons(trip: e.trip) }
                 }
