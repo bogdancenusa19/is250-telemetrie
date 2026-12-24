@@ -1,6 +1,43 @@
 import Foundation
 
 enum Report {
+    static let defaultCar = "Lexus IS250 AWD, 4GR-FSE 2.5 V6, ~170.000 km, ulei 0W-20. Admisie CAI aftermarket cu MAF mutat pe teava. Evacuare modificata."
+
+    /// Text gata de lipit in chat: cererea, masina, observatiile, istoricul si datele.
+    static func prompt(_ trip: Trip, car: String, history: [Trip]) -> String {
+        var out = ["""
+        Analizeaza raportul OBD de mai jos de pe masina mea. Raspunde in romana, scurt si direct:
+        1. Ce s-a intamplat in tura, cronologic (pornire, incalzire, stil de mers, acceleratii).
+        2. Ce e anormal, cu valorile si momentele exacte.
+        3. Cauze probabile si cat de sigur esti. Separa ce arata datele de ce presupui.
+        4. Ce verific concret, in ordinea costului.
+        5. Compara cu turele anterioare.
+        Nu inventa valori. Daca datele nu ajung, spune ce mai trebuie masurat.
+        Note: trim = scurt + lung. bucla 2 = inchisa, 4 = deschisa (sarcina mare sau injectie taiata). Consumul e estimat din MAF corectat cu trim. Treapta e calculata, nu citita.
+        """]
+        out.append("MASINA: \(car)")
+        let note = (trip.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        out.append("CE AM OBSERVAT: \(note.isEmpty ? "nimic notat" : note)")
+        let older = history.filter { $0.id != trip.id && $0.start < trip.start && $0.demo == trip.demo }.prefix(6)
+        if !older.isEmpty {
+            out.append("TURE ANTERIOARE (data | min | km | trim croaziera B1/B2 | coduri):")
+            for t in older {
+                let z = Analysis.trimByZone(t.samples).first { $0.label.hasPrefix("croaziera") }
+                let codes = t.dtcConfirmed + t.dtcPending + t.dtcPermanent
+                out.append("\(day(t.start)) | \(Analysis.f(t.duration / 60, 0)) | \(Analysis.f(t.distance, 1)) | \(Analysis.f(z?.bank1))/\(Analysis.f(z?.bank2)) | \(list(codes))")
+            }
+        }
+        out.append("")
+        out.append(text(trip))
+        return out.joined(separator: "\n")
+    }
+
+    static func day(_ d: Date) -> String {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        return df.string(from: d)
+    }
+
     static func text(_ trip: Trip) -> String {
         let s = trip.samples
         let f = Analysis.f
@@ -57,6 +94,19 @@ enum Report {
             if let x = e.context.last { out.append("  " + row(x)) }
         }
         if auto.count > 40 { out.append("(inca \(auto.count - 40) evenimente omise)") }
+
+        if s.contains(where: { $0.atf1 != nil }) {
+            out.append("\n== CUTIE (21 82, experimental) ==")
+            out.append(range("ATF 1 C", s.compactMap { $0.atf1 }, 0))
+            out.append(range("ATF 2 C", s.compactMap { $0.atf2 }, 0))
+        }
+        var gears = [Int: Int]()
+        for x in s { if let g = Analysis.gear(rpm: x.rpm, speed: x.speed) { gears[g, default: 0] += 1 } }
+        if !gears.isEmpty { out.append("Secunde pe treapta (estimat): " + gears.keys.sorted().map { "\($0): \(gears[$0]!)" }.joined(separator: ", ")) }
+        if let p = trip.probe, !p.isEmpty {
+            out.append("\n== SONDA TOYOTA (raspunsuri brute, de decodat) ==")
+            out += p
+        }
 
         let wot = s.filter { $0.throttle > 70 }
         out.append("\n== ACCELERATII LA CLAPETA MARE (\(wot.count) s) ==")

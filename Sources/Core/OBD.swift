@@ -109,6 +109,23 @@ enum OBD {
         return out.sorted()
     }
 
+    /// Toyota service 21 (read only): payload after "61 pid".
+    static func local(_ raw: String, pid: UInt8) -> [UInt8]? {
+        for (_, b) in frames(raw) where b.count > 2 && b[0] == 0x61 && b[1] == pid { return Array(b.dropFirst(2)) }
+        return nil
+    }
+
+    /// ATF temperatures from 21 82. Experimental, implausible values are dropped.
+    static func atf(_ raw: String) -> (Double?, Double?) {
+        guard let d = local(raw, pid: 0x82) else { return (nil, nil) }
+        func temp(_ i: Int) -> Double? {
+            guard d.count > i else { return nil }
+            let v = Double(d[i]) - 40 + (d.count > i + 1 ? Double(d[i + 1]) / 256 : 0)
+            return v > -30 && v < 160 && d[i] != 0 ? v : nil
+        }
+        return (temp(0), d.count >= 4 ? temp(2) : nil)
+    }
+
     /// Mode 06 misfire monitor (MID A2...A7 = cylinders 1...6). TID 0B = 10 cycle average, 0C = last cycle.
     static func misfires(_ raw: String) -> [(cylinder: Int, average: Bool, count: Int)] {
         guard let b = frames(raw)["7E8"], b.first == 0x46 else { return [] }

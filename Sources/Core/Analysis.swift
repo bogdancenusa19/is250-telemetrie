@@ -63,6 +63,22 @@ enum Analysis {
             ("MAF peste 60 g/s", { $0.maf >= 60 })])
     }
 
+    /// IS250 AWD 6AT: rpm per km/h in each gear, estimated (no data from the gearbox).
+    static let gearRatios: [Double] = [122.8, 71.2, 48.9, 34.9, 25.0, 20.5]
+    static func gear(rpm: Double, speed: Double) -> Int? {
+        guard speed > 8, rpm > 500 else { return nil }
+        let r = rpm / speed
+        let best = gearRatios.enumerated().min { abs($0.element - r) / $0.element < abs($1.element - r) / $1.element }!
+        return abs(best.element - r) / best.element < 0.09 ? best.offset + 1 : nil
+    }
+
+    static func trimAdvice(_ rows: [TrimRow]) -> String {
+        let mean = avg(rows.flatMap { [$0.bank1, $0.bank2] }) ?? 0
+        return mean < 0
+            ? "ECU scoate benzină: MAF-ul citește prea mult (admisie, senzor) sau intră benzină în plus. O priză de aer falsă ar da plus, nu minus."
+            : "ECU adaugă benzină: aer nemăsurat după MAF, MAF murdar sau alimentare slabă."
+    }
+
     static func secondsColdHighRPM(_ s: [Sample]) -> Int { s.filter { ($0.coolant ?? 99) < 70 && $0.rpm > 3500 }.count }
     static func warmupSeconds(_ s: [Sample]) -> Double? { s.first(where: { ($0.coolant ?? 0) >= 80 })?.t }
 
@@ -91,7 +107,7 @@ enum Analysis {
             let z = zones[0]
             out.append(Insight(level: level, title: "Amestec pe bănci", value: "B1 \(f(z.bank1))%  B2 \(f(z.bank2))%",
                 detail: gap > 5 ? "Diferență mare între bănci: injector, admisie sau vacuum pe o parte."
-                    : (worst > 10 ? "Ambele bănci corectează mult: verifică MAF-ul mutat și etanșeitatea admisiei." : "Corecțiile sunt în limite.")))
+                    : (worst > 10 ? trimAdvice(zones) : "Corecțiile sunt în limite.")))
         } else {
             out.append(Insight(level: .info, title: "Amestec pe bănci", value: "aștept date", detail: "Se măsoară doar cu motorul cald și în buclă închisă."))
         }
@@ -111,7 +127,7 @@ enum Analysis {
 
         if let peak = s.map({ $0.maf }).max(), peak > 40 {
             out.append(Insight(level: .info, title: "Vârf de aer", value: "\(f(peak, 0)) g/s",
-                detail: "Aproximativ \(f(peak * 1.25, 0)) CP la motor, estimare din MAF."))
+                detail: "Cam \(f(peak * 1.25, 0)) CP, calculat din MAF, nu măsurat. Dacă trim-ul e negativ, cifra e umflată."))
         }
 
         let rails = s.filter { $0.load > 75 }.compactMap { $0.rail }
@@ -123,6 +139,10 @@ enum Analysis {
         if let iat = last.iat, let amb = last.ambient {
             out.append(Insight(level: iat - amb > 30 ? .warn : .good, title: "Admisie CAI", value: "+\(f(iat - amb, 0)) °C",
                 detail: "Cât e aerul din admisie peste cel exterior."))
+        }
+        if let atf = s.reversed().compactMap({ $0.atf1 }).first {
+            out.append(Insight(level: atf > 110 ? .bad : (atf > 100 ? .warn : .good), title: "Ulei cutie", value: "\(f(atf, 0)) °C",
+                detail: "Citire Toyota experimentală, de verificat."))
         }
         if let v = last.volts {
             out.append(Insight(level: v < 13.0 || v > 15.0 ? .warn : .good, title: "Încărcare", value: "\(f(v, 2)) V", detail: "Tensiune la ECU."))

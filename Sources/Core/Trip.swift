@@ -7,6 +7,9 @@ struct Sample: Codable {
     var st1: Double?, lt1: Double?, st2: Double?, lt2: Double?
     var lambda1: Double?, lambda2: Double?, lambdaCmd: Double?, rear1: Double?, rear2: Double?
     var cat1: Double?, cat2: Double?, fuelStatus: Double?, baro: Double?
+    var atf1: Double?, atf2: Double?
+    /// Decelerare cu injectia taiata
+    var fuelCut: Bool { (lambdaCmd ?? 1) < 0.77 && (lambda1 ?? 1) > 1.15 }
     var trim1: Double? { st1 == nil && lt1 == nil ? nil : (st1 ?? 0) + (lt1 ?? 0) }
     var trim2: Double? { st2 == nil && lt2 == nil ? nil : (st2 ?? 0) + (lt2 ?? 0) }
 }
@@ -31,6 +34,9 @@ struct Trip: Codable, Identifiable {
     var misfires: [String] = []
     var supported: [String] = []
     var scanned = false
+    // optionale ca turele vechi sa se deschida in continuare
+    var probe: [String]?
+    var note: String?
     var duration: Double { samples.last?.t ?? 0 }
     var distance: Double {
         var d = 0.0
@@ -44,7 +50,11 @@ struct Trip: Codable, Identifiable {
         var f = 0.0
         for i in samples.indices.dropFirst() {
             let dt = min(3, samples[i].t - samples[i - 1].t)
-            f += samples[i].maf / (14.7 * 745) * dt
+            let x = samples[i]
+            if x.fuelCut { continue }
+            let trim = 1 + ((x.trim1 ?? 0) + (x.trim2 ?? 0)) / 200
+            let cmd = x.lambdaCmd ?? 1
+            f += x.maf * trim / (14.7 * 745 * (cmd > 0.5 && cmd < 0.98 ? cmd : 1)) * dt
         }
         return f
     }

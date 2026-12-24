@@ -11,11 +11,13 @@ struct IS250App: App {
 }
 
 enum Theme {
-    static let accent = Color(red: 0.24, green: 0.55, blue: 1.0)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
-    static let good = Color(red: 0.25, green: 0.80, blue: 0.55)
-    static let warn = Color(red: 1.0, green: 0.69, blue: 0.13)
-    static let bad = Color(red: 1.0, green: 0.30, blue: 0.26)
+    static let accent = Color(red: 0.36, green: 0.72, blue: 1.0)
+    static let good = Color(red: 0.30, green: 0.86, blue: 0.60)
+    static let warn = Color(red: 1.0, green: 0.72, blue: 0.22)
+    static let bad = Color(red: 1.0, green: 0.33, blue: 0.33)
+    static let dim = Color.white.opacity(0.55)
+    static let card = LinearGradient(colors: [Color(red: 0.11, green: 0.13, blue: 0.17), Color(red: 0.075, green: 0.09, blue: 0.12)], startPoint: .top, endPoint: .bottom)
+    static let background = LinearGradient(colors: [Color(red: 0.05, green: 0.08, blue: 0.13), Color(red: 0.012, green: 0.016, blue: 0.026)], startPoint: .top, endPoint: .center)
     static func date(_ d: Date) -> String {
         d.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "ro_RO")))
     }
@@ -35,24 +37,42 @@ extension Level {
         case .good: return "checkmark.circle.fill"
         case .info: return "info.circle.fill"
         case .warn: return "exclamationmark.triangle.fill"
-        case .bad: return "xmark.octagon.fill"
+        case .bad: return "exclamationmark.octagon.fill"
+        }
+    }
+}
+
+enum Page: String, CaseIterable {
+    case engine = "Motor", trips = "Rapoarte", service = "Service"
+    var icon: String {
+        switch self {
+        case .engine: return "gauge.with.needle"
+        case .trips: return "doc.text"
+        case .service: return "wrench.and.screwdriver"
         }
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var r: Recorder
-    @State private var tab = 0
+    @State private var page = Page.engine
+    @State private var drawer = false
+
     var body: some View {
-        TabView(selection: $tab) {
-            EngineView().tabItem { Label("Motor", systemImage: "gauge.with.needle") }.tag(0)
-            TripsView().tabItem { Label("Rapoarte", systemImage: "doc.text") }.tag(1)
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            switch page {
+            case .engine: EngineView()
+            case .trips: TripsView()
+            case .service: ServiceView()
+            }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Drawer(page: $page, open: $drawer) }
         .sheet(item: $r.finished) { FinishedSheet(trip: $0) }
         .task { await screenshotMode() }
     }
 
-    /// Used only by the build server: launch with "-shot live|finished|reports".
+    /// Used only by the build server: launch with "-shot live|drawer|finished|reports|service".
     private func screenshotMode() async {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-shot"), i + 1 < args.count else { return }
@@ -60,9 +80,95 @@ struct RootView: View {
         let mode = args[i + 1]
         if mode == "home" { return }
         r.demo()
-        try? await Task.sleep(nanoseconds: 20_000_000_000)
+        for _ in 0..<80 {
+            if (r.engine?.trip.samples.count ?? 0) > 14 { break }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        if mode == "drawer" { drawer = true }
         if mode == "finished" { r.disconnect() }
-        if mode == "reports" { r.disconnect(); r.finished = nil; tab = 1 }
+        if mode == "reports" { r.disconnect(); r.finished = nil; page = .trips }
+        if mode == "service" { r.disconnect(); r.finished = nil; page = .service }
+    }
+}
+
+// MARK: bottom drawer, hidden until swiped up
+
+struct Drawer: View {
+    @EnvironmentObject var r: Recorder
+    @Binding var page: Page
+    @Binding var open: Bool
+    @State private var touched = 0
+
+    var body: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                Capsule().fill(Color.white.opacity(0.35)).frame(width: 44, height: 5)
+                if !open {
+                    Text(r.lastMark.map { "Marcat: \($0)" } ?? (r.phase == .recording ? "Trage în sus: marcaje și meniu" : "Trage în sus pentru meniu"))
+                        .font(.caption).foregroundStyle(r.lastMark == nil ? Theme.dim : Theme.good).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .contentShape(Rectangle())
+            .onTapGesture { toggle(!open) }
+            .accessibilityLabel(open ? "Ascunde meniul" : "Arată meniul")
+            .accessibilityAddTraits(.isButton)
+
+            if open {
+                if r.phase == .recording {
+                    HStack(spacing: 10) {
+                        mark("Zăngănit", "waveform", "zanganit")
+                        mark("Benzină", "fuelpump.fill", "miros de benzina")
+                        mark("Altceva", "flag.fill", "altceva (zgomot sau comportament ciudat)")
+                    }
+                }
+                HStack(spacing: 4) {
+                    ForEach(Page.allCases, id: \.self) { p in
+                        Button { page = p; toggle(false) } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: p.icon).font(.title3)
+                                Text(p.rawValue).font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .foregroundStyle(page == p ? Theme.accent : Theme.dim)
+                            .background(page == p ? Theme.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.bottom, open ? 8 : 0)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+                .fill(.ultraThinMaterial).ignoresSafeArea(edges: .bottom)
+        }
+        .gesture(DragGesture(minimumDistance: 8).onEnded { v in
+            if v.translation.height < -10 { toggle(true) }
+            if v.translation.height > 10 { toggle(false) }
+        })
+        .task(id: touched) { // hides itself while driving
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled && r.phase == .recording && !r.quiet { toggle(false, restart: false) }
+        }
+    }
+
+    private func toggle(_ value: Bool, restart: Bool = true) {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { open = value }
+        if restart { touched += 1 }
+    }
+
+    private func mark(_ title: String, _ icon: String, _ note: String) -> some View {
+        Button { r.mark(note); toggle(false) } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.title2)
+                Text(title).font(.footnote.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, minHeight: 66)
+            .foregroundStyle(.white)
+            .background(Theme.accent.opacity(0.22), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -74,31 +180,55 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.07)))
+    }
+}
+
+struct SectionTitle: View {
+    var text: String
+    var body: some View {
+        Text(text.uppercased()).font(.caption.weight(.semibold)).kerning(1.2).foregroundStyle(Theme.dim)
+    }
+}
+
+struct Header: View {
+    var title: String
+    var subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 30, weight: .bold, design: .rounded))
+            Text(subtitle).font(.subheadline).foregroundStyle(Theme.dim)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct PrimaryButton: View {
     var title: String
     var icon: String
+    var color: Color = Theme.accent
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+            Label(title, systemImage: icon).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .foregroundStyle(.black)
+                .background(color, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .buttonStyle(.plain)
     }
 }
 
 struct CopyReportButton: View {
+    @EnvironmentObject var r: Recorder
+    @AppStorage("car") private var car = Report.defaultCar
     var trip: Trip
     @State private var copied = false
     var body: some View {
-        PrimaryButton(title: copied ? "Copiat. Lipește-l în chat." : "Generează raport și copiază",
-                      icon: copied ? "checkmark" : "doc.on.clipboard") {
-            UIPasteboard.general.string = Report.text(trip)
+        PrimaryButton(title: copied ? "Copiat. Lipește în chat." : "Copiază pentru Claude",
+                      icon: copied ? "checkmark" : "doc.on.clipboard", color: copied ? Theme.good : Theme.accent) {
+            UIPasteboard.general.string = Report.prompt(trip, car: car, history: r.trips)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { copied = false }
@@ -106,37 +236,51 @@ struct CopyReportButton: View {
     }
 }
 
-struct Stat: View {
+struct Tile: View {
+    var icon: String
     var label: String
     var value: String
     var unit: String = ""
-    var color: Color = .primary
-    var size: CGFloat = 30
+    var color: Color = .white
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
-                Text(unit).font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.caption)
+                Text(label).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Theme.dim)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
+                Text(unit).font(.caption).foregroundStyle(Theme.dim)
             }
             .lineLimit(1).minimumScaleFactor(0.6)
         }
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07)))
         .accessibilityElement(children: .combine)
     }
 }
 
-struct InsightCard: View {
-    var insight: Insight
+struct InsightList: View {
+    var insights: [Insight]
     var body: some View {
         Card {
-            HStack(spacing: 10) {
-                Image(systemName: insight.level.icon).foregroundStyle(insight.level.color)
-                Text(insight.title).font(.subheadline.weight(.medium))
-                Spacer(minLength: 8)
-                Text(insight.value).font(.subheadline.weight(.semibold)).monospacedDigit().multilineTextAlignment(.trailing)
+            SectionTitle(text: "Analiză")
+            ForEach(insights) { i in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        Image(systemName: i.level.icon).foregroundStyle(i.level.color).frame(width: 22)
+                        Text(i.title).font(.subheadline.weight(.medium))
+                        Spacer(minLength: 8)
+                        Text(i.value).font(.subheadline.weight(.semibold)).monospacedDigit().multilineTextAlignment(.trailing)
+                    }
+                    Text(i.detail).font(.footnote).foregroundStyle(Theme.dim).padding(.leading, 32).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+                if i.id != insights.last?.id { Divider().overlay(Color.white.opacity(0.06)) }
             }
-            Text(insight.detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -152,35 +296,24 @@ struct Verdict: View {
                 Text(issues.isEmpty ? "Nimic îngrijorător" : (issues.count == 1 ? "Un lucru de urmărit" : "\(issues.count) lucruri de urmărit"))
                     .font(.headline)
                 if !issues.isEmpty {
-                    Text(issues.map { $0.title }.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary)
+                    Text(issues.map { $0.title }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.dim)
                 }
             }
             Spacer()
         }
         .padding(16)
-        .background(level.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(level.color.opacity(0.13), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(level.color.opacity(0.35)))
     }
 }
 
-// MARK: engine tab
+// MARK: engine page
 
 struct EngineView: View {
     @EnvironmentObject var r: Recorder
     var body: some View {
-        NavigationStack {
-            Group {
-                if r.phase == .recording, let e = r.engine { LiveView(engine: e) }
-                else { HomeView() }
-            }
-            .background(Color.black)
-            .navigationTitle("4GR-FSE")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if r.phase == .recording {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Încheie") { r.disconnect() } }
-                }
-            }
-        }
+        if r.phase == .recording, let e = r.engine { LiveView(engine: e) }
+        else { HomeView() }
     }
 }
 
@@ -189,25 +322,29 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                VStack(spacing: 12) {
-                    Image(systemName: r.phase == .engineOff ? "engine.combustion" : "gauge.with.needle")
-                        .font(.system(size: 64)).foregroundStyle(Theme.accent).padding(.top, 32)
-                    Text(title).font(.title2.weight(.semibold))
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    if r.phase == .connecting { ProgressView().padding(.top, 4) }
-                }
-                .padding(.bottom, 8)
-                ForEach(r.found, id: \.identifier) { p in
-                    Button { r.pick(p) } label: {
-                        Card { Label(p.name ?? "Adaptor", systemImage: "dot.radiowaves.left.and.right") }
+                Header(title: "IS250", subtitle: "4GR-FSE · AWD")
+                Card {
+                    VStack(spacing: 12) {
+                        ZStack {
+                            Circle().trim(from: 0, to: 0.75).stroke(Theme.accent.opacity(0.25), style: StrokeStyle(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(135))
+                            Image(systemName: r.phase == .engineOff ? "engine.combustion" : "bolt.horizontal.fill").font(.system(size: 40)).foregroundStyle(Theme.accent)
+                        }
+                        .frame(width: 118, height: 118).padding(.top, 8)
+                        Text(title).font(.title2.weight(.semibold))
+                        Text(subtitle).font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+                        if r.phase == .connecting { ProgressView() }
+                        ForEach(r.found, id: \.identifier) { p in
+                            Button { r.pick(p) } label: { Label(p.name ?? "Adaptor", systemImage: "dot.radiowaves.left.and.right").frame(maxWidth: .infinity, minHeight: 44) }
+                                .buttonStyle(.bordered)
+                        }
+                        if r.phase == .idle {
+                            PrimaryButton(title: "Conectează Carista", icon: "bolt.horizontal.fill") { r.connect() }
+                            Button("Încearcă demo") { r.demo() }.frame(minHeight: 44)
+                        } else {
+                            Button("Deconectează", role: .destructive) { r.disconnect() }.frame(minHeight: 44)
+                        }
                     }
-                    .buttonStyle(.plain)
-                }
-                if r.phase == .idle {
-                    PrimaryButton(title: "Conectează Carista", icon: "bolt.horizontal.fill") { r.connect() }
-                    Button("Încearcă demo") { r.demo() }.frame(minHeight: 44)
-                } else {
-                    Button("Oprește", role: .destructive) { r.disconnect() }.frame(minHeight: 44)
+                    .frame(maxWidth: .infinity)
                 }
                 if let last = r.trips.first { LastTripCard(trip: last) }
             }
@@ -231,7 +368,7 @@ struct LastTripCard: View {
     var trip: Trip
     var body: some View {
         Card {
-            Text("Ultima tură").font(.footnote).foregroundStyle(.secondary)
+            SectionTitle(text: "Ultima tură")
             Text(Theme.date(trip.start)).font(.headline)
             TripStats(trip: trip)
             CopyReportButton(trip: trip)
@@ -244,10 +381,55 @@ struct TripStats: View {
     var body: some View {
         let km = trip.distance
         HStack(spacing: 12) {
-            Stat(label: "Durată", value: Analysis.f(trip.duration < 60 ? trip.duration : trip.duration / 60, 0), unit: trip.duration < 60 ? "s" : "min", size: 24)
-            Stat(label: "Distanță", value: Analysis.f(km, 1), unit: "km", size: 24)
-            Stat(label: "Consum", value: km > 0.5 ? Analysis.f(trip.fuelLitres / km * 100, 1) : "-", unit: "L/100", size: 24)
+            item("Durată", Analysis.f(trip.duration < 60 ? trip.duration : trip.duration / 60, 0), trip.duration < 60 ? "s" : "min")
+            item("Distanță", Analysis.f(km, 1), "km")
+            item("Consum est.", km > 0.5 ? Analysis.f(trip.fuelLitres / km * 100, 1) : "-", "L/100")
         }
+    }
+    private func item(_ label: String, _ value: String, _ unit: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(Theme.dim)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(unit).font(.caption).foregroundStyle(Theme.dim)
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct Tachometer: View {
+    var sample: Sample
+    private var cold: Bool { (sample.coolant ?? 99) < 70 }
+    var body: some View {
+        let limit = cold ? 3500.0 : 6200.0
+        let over = sample.rpm > limit
+        let gear = Analysis.gear(rpm: sample.rpm, speed: sample.speed)
+        ZStack {
+            arc(1).foregroundStyle(Color.white.opacity(0.07))
+            arc(min(sample.rpm, 7000) / 7000)
+                .foregroundStyle(AngularGradient(colors: over ? [Theme.warn, Theme.bad] : [Theme.accent.opacity(0.5), Theme.accent], center: .center, startAngle: .degrees(0), endAngle: .degrees(270)))
+                .shadow(color: (over ? Theme.bad : Theme.accent).opacity(0.5), radius: 10)
+            Circle().trim(from: 0.75 * limit / 7000, to: 0.75).stroke(Theme.bad.opacity(0.7), lineWidth: 3).rotationEffect(.degrees(135)).padding(-12)
+            VStack(spacing: 0) {
+                Text(Analysis.f(sample.speed, 0)).font(.system(size: 76, weight: .bold, design: .rounded)).monospacedDigit()
+                Text("km/h").font(.subheadline).foregroundStyle(Theme.dim)
+                Text("\(Analysis.f(sample.rpm, 0)) rpm").font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(over ? Theme.bad : .white).padding(.top, 8)
+            }
+            VStack {
+                Spacer()
+                Text(gear.map { "treapta \($0)" } ?? (sample.speed < 2 ? "pe loc" : "treapta -"))
+                    .font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+            }
+        }
+        .frame(width: 270, height: 270)
+        .padding(12)
+        .accessibilityElement(children: .combine)
+    }
+    private func arc(_ part: Double) -> some View {
+        Circle().trim(from: 0, to: 0.75 * part).stroke(style: StrokeStyle(lineWidth: 16, lineCap: .round)).rotationEffect(.degrees(135))
     }
 }
 
@@ -256,44 +438,33 @@ struct LiveView: View {
     var engine: Engine
     var body: some View {
         let insights = Analysis.insights(engine.trip)
+        let s = r.live
+        let cold = (s.coolant ?? 99) < 70
         ScrollView {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
                     Circle().fill(engine.trip.demo ? Theme.warn : Theme.bad).frame(width: 8, height: 8)
-                    Text(r.status).font(.footnote).foregroundStyle(.secondary)
+                    Text("\(r.status) · \(Report.clock(engine.trip.duration).components(separatedBy: ".")[0])").font(.footnote.monospacedDigit()).foregroundStyle(Theme.dim).lineLimit(1)
                     Spacer()
-                    Text(Report.clock(engine.trip.duration).components(separatedBy: ".")[0]).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Încheie") { r.disconnect() }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
                 }
-                GaugeCard(sample: r.live)
+                Tachometer(sample: s)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    Tile(icon: "thermometer.medium", label: cold ? "Apă (rece)" : "Apă", value: Analysis.f(s.coolant, 0), unit: "°C", color: cold ? .cyan : ((s.coolant ?? 0) > 102 ? Theme.bad : .white))
+                    Tile(icon: "gearshape.2", label: "Ulei cutie", value: Analysis.f(s.atf1, 0), unit: "°C", color: (s.atf1 ?? 0) > 100 ? Theme.warn : .white)
+                    Tile(icon: "wind", label: "Aer admisie", value: Analysis.f(s.iat, 0), unit: "°C")
+                    Tile(icon: "bolt", label: "Avans", value: Analysis.f(s.timing, 1), unit: "°")
+                    Tile(icon: "aqi.medium", label: "MAF", value: Analysis.f(s.maf, 1), unit: "g/s")
+                    Tile(icon: "minus.plus.batteryblock", label: "Baterie", value: Analysis.f(s.volts, 1), unit: "V")
+                }
+                TrimCard(sample: s)
                 Verdict(insights: insights)
-                TrimCard(sample: r.live)
                 TraceCard(samples: engine.recent)
-                ForEach(insights) { InsightCard(insight: $0) }
+                InsightList(insights: insights)
                 FaultsCard(trip: engine.trip)
-                CopyReportButton(trip: engine.trip).padding(.top, 4)
+                CopyReportButton(trip: engine.trip)
             }
             .padding(16)
-        }
-        .safeAreaInset(edge: .bottom) { MarkBar() }
-    }
-}
-
-struct GaugeCard: View {
-    var sample: Sample
-    private var cold: Bool { (sample.coolant ?? 99) < 70 }
-    var body: some View {
-        Card {
-            HStack(alignment: .lastTextBaseline) {
-                Stat(label: "Turație", value: Analysis.f(sample.rpm, 0), unit: "rpm", color: cold && sample.rpm > 3500 ? Theme.bad : .primary, size: 56)
-                Stat(label: "Viteză", value: Analysis.f(sample.speed, 0), unit: "km/h", size: 40).frame(width: 130)
-            }
-            ProgressView(value: min(sample.rpm, 6800), total: 6800)
-                .tint(cold && sample.rpm > 3500 ? Theme.bad : Theme.accent)
-            HStack(spacing: 12) {
-                Stat(label: cold ? "Apă, motor rece" : "Apă", value: Analysis.f(sample.coolant, 0), unit: "°C", color: cold ? .cyan : .primary, size: 24)
-                Stat(label: "Aer admisie", value: Analysis.f(sample.iat, 0), unit: "°C", size: 24)
-                Stat(label: "Avans", value: Analysis.f(sample.timing, 1), unit: "°", size: 24)
-            }
         }
     }
 }
@@ -305,12 +476,12 @@ struct TrimBar: View {
         let v = value ?? 0
         let color: Color = abs(v) > 15 ? Theme.bad : (abs(v) > 10 ? Theme.warn : Theme.good)
         HStack(spacing: 10) {
-            Text(label).font(.footnote).foregroundStyle(.secondary).frame(width: 54, alignment: .leading)
+            Text(label).font(.footnote).foregroundStyle(Theme.dim).frame(width: 54, alignment: .leading)
             GeometryReader { g in
                 let half = g.size.width / 2
-                let w = half * min(abs(v), 20) / 20
+                let w = half * min(abs(v), 30) / 30
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill(Color.white.opacity(0.07))
                     Capsule().fill(color).frame(width: max(w, 2)).offset(x: v >= 0 ? half : half - w)
                     Rectangle().fill(Color.white.opacity(0.5)).frame(width: 1).offset(x: half)
                 }
@@ -326,10 +497,10 @@ struct TrimCard: View {
     var sample: Sample
     var body: some View {
         Card {
-            Text("Corecție amestec acum").font(.subheadline.weight(.medium))
+            SectionTitle(text: "Corecție amestec")
             TrimBar(label: "Banca 1", value: sample.trim1)
             TrimBar(label: "Banca 2", value: sample.trim2)
-            Text("Plus înseamnă că adaugă benzină, minus că scoate.").font(.caption).foregroundStyle(.secondary)
+            Text("Plus adaugă benzină, minus scoate. Normal: sub 10%.").font(.caption).foregroundStyle(Theme.dim)
         }
     }
 }
@@ -338,7 +509,7 @@ struct TraceCard: View {
     var samples: [Sample]
     var body: some View {
         Card {
-            Text("Avans aprindere, ultimele 15 s").font(.subheadline.weight(.medium))
+            SectionTitle(text: "Avans aprindere, 15 s")
             Chart {
                 ForEach(Array(samples.enumerated()), id: \.offset) { _, s in
                     LineMark(x: .value("secunda", s.t), y: .value("grade", s.timing))
@@ -349,7 +520,7 @@ struct TraceCard: View {
             .chartXScale(domain: .automatic(includesZero: false))
             .chartXAxis(.hidden)
             .chartYScale(domain: .automatic(includesZero: false))
-            .frame(height: 110)
+            .frame(height: 100)
         }
     }
 }
@@ -361,116 +532,168 @@ struct FaultsCard: View {
         let all = trip.dtcConfirmed + trip.dtcPending + trip.dtcPermanent
         Card {
             HStack {
-                Text("Erori motor").font(.subheadline.weight(.medium))
+                SectionTitle(text: "Erori motor")
                 Spacer()
                 Button("Scanează acum") { r.requestScan() }.font(.footnote).frame(minHeight: 32)
             }
             Text(!trip.scanned ? "Scanez..." : (all.isEmpty ? "Niciun cod" : all.joined(separator: "  ")))
-                .font(.title3.weight(.semibold)).foregroundStyle(all.isEmpty ? Color.primary : Theme.warn)
-            ForEach(trip.misfires, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+                .font(.title3.weight(.semibold)).foregroundStyle(all.isEmpty ? Color.white : Theme.warn)
+            ForEach(trip.misfires, id: \.self) { Text($0).font(.footnote).foregroundStyle(Theme.dim) }
         }
-    }
-}
-
-struct MarkBar: View {
-    @EnvironmentObject var r: Recorder
-    var body: some View {
-        VStack(spacing: 8) {
-            Text(r.lastMark.map { "Marcat: \($0)" } ?? "Apasă când se întâmplă")
-                .font(.footnote).foregroundStyle(r.lastMark == nil ? Color.secondary : Theme.good)
-                .lineLimit(1)
-            HStack(spacing: 10) {
-                button("Zăngănit", "waveform", "zanganit")
-                button("Benzină", "fuelpump.fill", "miros de benzina")
-                button("Altceva", "flag.fill", "altceva (zgomot sau comportament ciudat)")
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(.ultraThinMaterial)
-    }
-    private func button(_ title: String, _ icon: String, _ note: String) -> some View {
-        Button { r.mark(note) } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.title3)
-                Text(title).font(.footnote.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity, minHeight: 48)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
     }
 }
 
 // MARK: after the engine stops, and history
 
 struct FinishedSheet: View {
+    @EnvironmentObject var r: Recorder
     @Environment(\.dismiss) private var dismiss
     var trip: Trip
+    @State private var note = ""
+    @State private var confirmDelete = false
     var body: some View {
+        var current = trip
+        current.note = note
         let insights = Analysis.insights(trip)
-        NavigationStack {
+        return NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
                     Card { TripStats(trip: trip) }
+                    Card {
+                        SectionTitle(text: "Ce ai observat?")
+                        TextField("ex: zăngănit când am ridicat piciorul", text: $note, axis: .vertical)
+                            .lineLimit(2...5)
+                            .padding(12)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    CopyReportButton(trip: current)
                     Verdict(insights: insights)
-                    ForEach(insights) { InsightCard(insight: $0) }
+                    InsightList(insights: insights)
+                    ShareLink("Trimite în altă parte", item: Report.text(current)).frame(minHeight: 44)
+                    Button("Șterge raportul", role: .destructive) { confirmDelete = true }.frame(minHeight: 44)
                 }
                 .padding(16)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    CopyReportButton(trip: trip)
-                    ShareLink("Trimite în altă parte", item: Report.text(trip)).font(.subheadline).frame(minHeight: 36)
-                }
-                .padding(16)
-                .background(.ultraThinMaterial)
-            }
-            .navigationTitle("Tură încheiată")
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(Theme.date(trip.start))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Gata") { dismiss() } } }
+            .confirmationDialog("Ștergi raportul?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Șterge", role: .destructive) { r.delete(trip); note = trip.note ?? ""; deleted = true; dismiss() }
+            }
         }
         .presentationDragIndicator(.visible)
+        .onAppear { note = trip.note ?? "" }
+        .onDisappear { if !deleted && note != (trip.note ?? "") { r.update(current) } }
     }
+    @State private var deleted = false
 }
 
 struct TripsView: View {
     @EnvironmentObject var r: Recorder
     @State private var selected: Trip?
+    @State private var confirmAll = false
     var body: some View {
-        NavigationStack {
-            Group {
-                if r.trips.isEmpty {
-                    ContentUnavailableView("Nicio tură încă", systemImage: "road.lanes", description: Text("Turele apar aici după prima înregistrare."))
-                } else {
-                    List {
-                        ForEach(r.trips) { t in
-                            Button { selected = t } label: { TripRow(trip: t) }
-                                .buttonStyle(.plain)
-                                .swipeActions { Button("Șterge", role: .destructive) { r.delete(t) } }
-                        }
-                    }
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                Header(title: "Rapoarte", subtitle: r.trips.isEmpty ? "Nicio tură încă" : "Trage spre stânga ca să ștergi")
+                if !r.trips.isEmpty {
+                    Button("Șterge tot", role: .destructive) { confirmAll = true }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
                 }
             }
-            .navigationTitle("Rapoarte")
-            .sheet(item: $selected) { FinishedSheet(trip: $0) }
+            .padding(16)
+            if r.trips.isEmpty {
+                ContentUnavailableView("Nicio tură încă", systemImage: "road.lanes", description: Text("Turele apar aici după prima înregistrare."))
+            } else {
+                List {
+                    ForEach(r.trips) { t in
+                        TripRow(trip: t) { r.delete(t) }
+                            .onTapGesture { selected = t }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .swipeActions { Button("Șterge", role: .destructive) { r.delete(t) } }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .sheet(item: $selected) { FinishedSheet(trip: $0) }
+        .confirmationDialog("Ștergi toate rapoartele?", isPresented: $confirmAll, titleVisibility: .visible) {
+            Button("Șterge tot", role: .destructive) { r.deleteAll() }
         }
     }
 }
 
 struct TripRow: View {
     var trip: Trip
+    var delete: () -> Void
+    @State private var confirm = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Card {
             HStack {
                 Text(Theme.date(trip.start)).font(.headline)
                 if trip.demo { Text("demo").font(.caption).foregroundStyle(Theme.warn) }
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                Button { confirm = true } label: { Image(systemName: "trash").foregroundStyle(Theme.bad).frame(width: 44, height: 32) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Șterge raportul")
             }
             TripStats(trip: trip)
         }
-        .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .confirmationDialog("Ștergi raportul?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Șterge", role: .destructive, action: delete)
+        }
+    }
+}
+
+// MARK: service
+
+struct ServiceView: View {
+    @EnvironmentObject var r: Recorder
+    @AppStorage("car") private var car = Report.defaultCar
+    @State private var confirm = false
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Header(title: "Service", subtitle: "Resetare și setări")
+                Card {
+                    SectionTitle(text: "Șterge coduri și resetează ECU motor")
+                    Text("Comanda standard OBD. Șterge martorul și codurile. Poate reseta și corecțiile de amestec învățate: vezi mai jos valorile înainte și după.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                    Text("Resetează și monitoarele: mergi câteva zile înainte de ITP.").font(.footnote).foregroundStyle(Theme.warn)
+                    Label(r.phase == .engineOff ? "Gata: contact pus, motor oprit" : "Conectează cu contactul pus și motorul oprit",
+                          systemImage: r.phase == .engineOff ? "checkmark.circle.fill" : "info.circle")
+                        .font(.footnote).foregroundStyle(r.phase == .engineOff ? Theme.good : Theme.dim)
+                    if r.phase == .idle {
+                        Button { r.connect() } label: { Text("Conectează").frame(maxWidth: .infinity, minHeight: 40) }.buttonStyle(.bordered)
+                    }
+                    PrimaryButton(title: r.servicing ? "Lucrez..." : "Șterge și resetează", icon: "arrow.counterclockwise", color: Theme.warn) { confirm = true }
+                        .disabled(r.phase != .engineOff || r.servicing)
+                        .opacity(r.phase != .engineOff || r.servicing ? 0.35 : 1)
+                    if let m = r.serviceMessage { Text(m).font(.footnote.monospacedDigit()) }
+                }
+                Card {
+                    SectionTitle(text: "Mașina mea (intră în raport)")
+                    TextField("Modificări, km, ulei", text: $car, axis: .vertical)
+                        .lineLimit(3...8)
+                        .padding(12)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                Card {
+                    SectionTitle(text: "Codări confort")
+                    Text("Geamuri din cheie, trapă și altele nu sunt aici: cer comenzi de scriere în ECU-ul de caroserie pe care nu le pot verifica. Se fac cu Techstream.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .confirmationDialog("Ștergi codurile din ECU motor?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Șterge și resetează", role: .destructive) { r.clearCodes() }
+        }
     }
 }

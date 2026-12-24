@@ -4,6 +4,7 @@ import Foundation
 struct Engine {
     var trip: Trip
     var values: [UInt8: Double] = [:]
+    var atf1: Double?, atf2: Double?
     private(set) var recent: [Sample] = []   // last 15 s, up to 4 per second
     private var baseline: [String: (mean: Double, count: Int)] = [:]
     private var lastRecent = -1.0, lastSample = -1.0
@@ -20,6 +21,7 @@ struct Engine {
         s.coolant = v[0x05]; s.iat = v[0x0F]; s.ambient = v[0x46]; s.volts = v[0x42]; s.rail = v[0x23]; s.purge = v[0x2E]
         s.st1 = v[0x06]; s.lt1 = v[0x07]; s.st2 = v[0x08]; s.lt2 = v[0x09]
         s.lambda1 = v[0x34] ?? v[0x24]; s.lambda2 = v[0x38] ?? v[0x28]; s.lambdaCmd = v[0x44]
+        s.atf1 = atf1; s.atf2 = atf2
         s.rear1 = v[0x15]; s.rear2 = v[0x19]; s.cat1 = v[0x3C]; s.cat2 = v[0x3E]; s.fuelStatus = v[0x03]; s.baro = v[0x33]
         return s
     }
@@ -50,7 +52,8 @@ struct Engine {
         // ignore gear changes: rpm moving fast means the gearbox is pulling timing on purpose
         let prev = recent.last(where: { s.t - $0.t >= 0.5 })
         let steady = prev.map { abs($0.rpm - s.rpm) < 300 } ?? false
-        if values[0x0E] != nil, steady, s.load > 45 {
+        // cold engine runs a different timing map, comparing it with warm gives false alarms
+        if values[0x0E] != nil, steady, s.load > 45, (s.coolant ?? 0) > 75, !s.fuelCut {
             let key = "\(Int(s.rpm / 250))|\(Int(s.load / 10))"
             if let b = baseline[key], b.count > 6, s.timing < b.mean - 5 {
                 event("avans", "avans \(Analysis.f(s.timing)) grade fata de \(Analysis.f(b.mean)) obisnuit la \(Int(s.rpm)) rpm, sarcina \(Int(s.load))%", s, every: 2)

@@ -31,7 +31,7 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v1.0.${{ github.run_number }}" IS250.ipa --title "IS250 1.0.${{ github.run_number }}" --notes "Instaleaza cu AltStore."
+        run: gh release create "v1.0.${{ github.run_number }}" IS250.ipa --title "IS250 1.0.${{ github.run_number }}" --notes "Instaleaza cu Sideloadly."
 
   screenshots:
     runs-on: macos-15-intel
@@ -48,7 +48,7 @@ jobs:
           xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/IS250.app
           mkdir shots
-          for s in home live finished reports; do
+          for s in home live drawer finished reports service; do
             xcrun simctl launch "$UDID" ro.bogdan.is250 -shot $s
             sleep 40
             xcrun simctl io "$UDID" screenshot shots/$s.png

@@ -14,6 +14,9 @@ final class Recorder: ObservableObject {
     @Published var engine: Engine?
     @Published var live = Sample()
     @Published var trips: [Trip] = []
+    @Published var serviceMessage: String?
+    @Published var servicing = false
+    private var hasATF = false
 
     private var ble: BLEAdapter?
     private var adapter: Adapter?
@@ -145,6 +148,72 @@ final class Recorder: ObservableObject {
     }
 
     func requestScan() { scanRequested = true }
+
+    /// Read only Toyota requests; raw answers go in the report so unknown values can be decoded later.
+    private func probe(then: @escaping () -> Void) {
+        let commands = ["ATSH7E0", "2182", "21D9", "2101", "ATSH7E1", "2182", "ATSH7DF"]
+        var header = "7E0"
+        let t = Date().timeIntervalSince(startTime)
+        let coolant = Analysis.f(engine?.values[0x05], 0)
+        run(commands, timeout: 2, { [weak self] cmd, reply in
+            guard let self = self else { return }
+            if cmd.hasPrefix("ATSH") { header = String(cmd.dropFirst(4)); return }
+            let clean = reply.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: ">", with: "").trimmingCharacters(in: .whitespaces)
+            var list = self.engine?.trip.probe ?? []
+            if list.count < 40 { list.append("\(Report.clock(t)) apa \(coolant) | \(header) \(cmd): \(clean.prefix(240))") }
+            self.engine?.trip.probe = list
+            if header == "7E0" && cmd == "2182" && OBD.atf(reply).0 != nil { self.hasATF = true }
+        }, then: then)
+    }
+
+    private func readATF(then: @escaping () -> Void) {
+        run(["ATSH7E0", "2182", "ATSH7DF"], timeout: 1.5, { [weak self] cmd, reply in
+            guard cmd == "2182" else { return }
+            let v = OBD.atf(reply)
+            if v.0 != nil { self?.engine?.atf1 = v.0; self?.engine?.atf2 = v.1 }
+        }, then: then)
+    }
+
+    // MARK: service actions, only with ignition on and engine off
+
+    func clearCodes() {
+        guard phase == .engineOff, !servicing, adapter != nil else { return }
+        servicing = true
+        serviceMessage = "Lucrez, nu porni motorul..."
+        generation += 1 // stops the start-up watcher
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self, gen == self.generation else { return }
+            var before = "-", after = "-", ok = false, running = false
+            func trims(_ r: String) -> String {
+                let v = OBD.mode01(r)
+                return v[0x07] == nil ? "-" : "B1 \(Analysis.f(v[0x07]))% / B2 \(Analysis.f(v[0x09]))%"
+            }
+            self.run(["ATSH7DF", "010C"], { cmd, r in if cmd == "010C" { running = (OBD.mode01(r)[0x0C] ?? 0) > 300 } }, then: {
+                if running { self.finishService("Motorul merge. Oprește-l și lasă doar contactul."); return }
+                self.run(["010709", "04"], timeout: 6, { cmd, r in
+                    if cmd == "04" { ok = OBD.frames(r).values.contains { $0.first == 0x44 } }
+                    else { before = trims(r) }
+                }, then: {
+                    let g = self.generation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        guard g == self.generation else { return }
+                        self.run(["010709"], timeout: 4, { _, r in after = trims(r) }, then: {
+                            self.finishService(ok
+                                ? "ECU a confirmat ștergerea.\nTrim lung înainte: \(before)\nDupă: \(after)"
+                                : "ECU nu a confirmat. Pune contactul fără să pornești și încearcă din nou.")
+                        })
+                    }
+                })
+            })
+        }
+    }
+
+    private func finishService(_ message: String) {
+        serviceMessage = message
+        servicing = false
+        waitForStart(since: Date())
+    }
 
     // MARK: polling, continues in the background because every reply triggers the next request
 
