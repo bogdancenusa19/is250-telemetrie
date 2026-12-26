@@ -48,7 +48,7 @@ jobs:
           xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/IS250.app
           mkdir shots
-          for s in home live drawer finished reports service; do
+          for s in home setup live errors finished car; do
             xcrun simctl launch "$UDID" ro.bogdan.is250 -shot $s
             sleep 40
             xcrun simctl io "$UDID" screenshot shots/$s.png

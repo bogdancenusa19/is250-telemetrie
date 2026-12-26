@@ -95,4 +95,16 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(Health.of(t).score, 82)
     }
+
+    func testDTCInfo() {
+        XCTAssertEqual(DTC.info("P0303").title, "Rateu cilindrul 3")
+        XCTAssertEqual(DTC.info("P0172").severity, 6)
+        XCTAssertNil(DTC.info("P1604").severity)
+    }
+
+    func testVIN() {
+        let raw = "7E81014490201574155\r7E8215A5A5A38563936\r7E82241303031323334\r>"
+        XCTAssertEqual(OBD.vin(raw), "WAUZZZ8V96A001234")
+        XCTAssertNil(OBD.vin("NO DATA\r>"))
+    }
 }

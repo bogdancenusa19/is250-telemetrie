@@ -109,6 +109,15 @@ enum OBD {
         return out.sorted()
     }
 
+    /// Mode 09 PID 02: seria de sasiu.
+    static func vin(_ raw: String) -> String? {
+        guard let b = frames(raw)["7E8"], b.count >= 20, b[0] == 0x49, b[1] == 0x02 else { return nil }
+        let chars = b.suffix(from: 3).filter { $0 > 32 && $0 < 127 }
+        return chars.count == 17 ? String(decoding: chars, as: UTF8.self) : nil
+    }
+
+    static func answered(_ raw: String, service: UInt8) -> Bool { frames(raw).values.contains { $0.first == service } }
+
     /// PID 01: martor de motor si monitoare de emisii (motor pe benzina).
     static func readiness(_ raw: String) -> (mil: Bool, lines: [String])? {
         guard let b = frames(raw)["7E8"], b.count >= 6, b[0] == 0x41, b[1] == 0x01 else { return nil }

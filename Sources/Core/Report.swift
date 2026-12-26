@@ -1,8 +1,6 @@
 import Foundation
 
 enum Report {
-    static let defaultCar = "Lexus IS 250 2014 AWD, 4GR-FSE 2.5 V6, ~170.000 km, ulei 0W-20. Admisie CAI aftermarket cu MAF mutat pe teava. Evacuare modificata."
-
     /// Text gata de lipit in chat: cererea, masina, observatiile, istoricul si datele.
     static func prompt(_ trip: Trip, car: String, history: [Trip]) -> String {
         var out = ["""
@@ -53,6 +51,10 @@ enum Report {
         out.append("\n== ERORI ==")
         if trip.scanned {
             out.append("Confirmate: \(list(trip.dtcConfirmed)) | In asteptare: \(list(trip.dtcPending)) | Permanente: \(list(trip.dtcPermanent))")
+            for c in trip.dtcConfirmed + trip.dtcPending + trip.dtcPermanent {
+                let d = DTC.info(c)
+                out.append("\(c): \(d.title) (gravitate \(d.severity.map(String.init) ?? "?")/10)")
+            }
             out.append("Rateuri (mod 06): " + (trip.misfires.isEmpty ? "ECU nu a raportat" : trip.misfires.joined(separator: "; ")))
         } else {
             out.append("Scanarea nu s-a facut in aceasta tura.")

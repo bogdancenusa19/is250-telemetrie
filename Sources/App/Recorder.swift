@@ -20,6 +20,10 @@ final class Recorder: ObservableObject {
     @Published var adapterOK = false
     @Published var vehicleOK = false
     @Published var ecuOK = false
+    @Published var codes: [FoundCode] = []
+    @Published var scannedAt: Date?
+    @Published var scanning = false
+    @Published var vin = UserDefaults.standard.string(forKey: "vin") ?? ""
 
     private var ble: BLEAdapter?
     private var adapter: Adapter?
@@ -76,6 +80,7 @@ final class Recorder: ObservableObject {
         adapter = nil; ble = nil
         phase = .idle; found = []; status = "Neconectat"
         adapterOK = false; vehicleOK = false; ecuOK = false
+        scanning = false; servicing = false
     }
 
     // MARK: ELM setup
@@ -99,7 +104,7 @@ final class Recorder: ObservableObject {
     private func initialise(demo: Bool, name: String) {
         generation += 1
         adapterOK = true; vehicleOK = false; ecuOK = false
-        found = []; supported = []; silent = 0; hasATF = false; servicing = false
+        found = []; supported = []; silent = 0; hasATF = false; servicing = false; scanning = false
         status = "Initializare \(name)..."
         run(["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT2", "ATSP6", "0100", "0120", "0140"], { [weak self] cmd, reply in
             guard cmd.hasPrefix("01"), let base = Int(cmd.dropFirst(2), radix: 16) else { return }
@@ -133,13 +138,17 @@ final class Recorder: ObservableObject {
         lastScan = Date()
         var confirmed: [String] = [], pending: [String] = [], permanent: [String] = []
         var misfires: [Int: [String]] = [:]
-        let commands = ["0101", "03", "07", "0A", "06A2", "06A3", "06A4", "06A5", "06A6", "06A7"]
+        var answered = false
+        let commands = ["0902", "0101", "03", "07", "0A", "06A2", "06A3", "06A4", "06A5", "06A6", "06A7"]
         run(commands, timeout: 4, { [weak self] cmd, reply in
             guard let self = self else { return }
-            if cmd == "0101" {
+            if cmd == "0902" {
+                if let v = OBD.vin(reply) { self.vin = v; if self.engine?.trip.demo == false { UserDefaults.standard.set(v, forKey: "vin") } }
+            }
+            else if cmd == "0101" {
                 if let r = OBD.readiness(reply) { self.engine?.trip.readiness = r.lines; self.engine?.trip.mil = r.mil }
             }
-            else if cmd == "03" { confirmed = OBD.dtcs(reply, service: 0x43) }
+            else if cmd == "03" { answered = OBD.answered(reply, service: 0x43); confirmed = OBD.dtcs(reply, service: 0x43) }
             else if cmd == "07" { pending = OBD.dtcs(reply, service: 0x47) }
             else if cmd == "0A" { permanent = OBD.dtcs(reply, service: 0x4A) }
             else {
@@ -153,12 +162,52 @@ final class Recorder: ObservableObject {
             self.engine?.trip.dtcPending = pending
             self.engine?.trip.dtcPermanent = permanent
             self.engine?.trip.misfires = misfires.keys.sorted().map { "cil \($0): " + misfires[$0]!.joined(separator: ", ") }
-            self.engine?.trip.scanned = true
+            self.engine?.trip.scanned = answered
+            if answered { self.publish(confirmed, pending, permanent) }
+            self.scanning = false
             self.probe { then?() }
         })
     }
 
     func requestScan() { scanRequested = true }
+
+    private func publish(_ confirmed: [String], _ pending: [String], _ permanent: [String]) {
+        codes = confirmed.map { FoundCode(code: $0, status: "confirmat") }
+            + pending.map { FoundCode(code: $0, status: "în așteptare") }
+            + permanent.map { FoundCode(code: $0, status: "permanent") }
+        scannedAt = Date()
+    }
+
+    /// Butonul "Scanează": in mers cere scanarea in bucla, cu motorul oprit citeste direct.
+    func scanErrors() {
+        guard !scanning, !servicing else { return }
+        if phase == .recording { scanning = true; serviceMessage = nil; requestScan(); return }
+        guard phase == .engineOff, adapter != nil else { return }
+        scanning = true; serviceMessage = nil
+        generation += 1
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self, gen == self.generation else { return }
+            self.readCodes { ok in
+                self.scanning = false
+                if !ok { self.serviceMessage = "ECU nu a răspuns. Pune contactul și scanează din nou." }
+                self.waitForStart(since: Date())
+            }
+        }
+    }
+
+    private func readCodes(then: @escaping (Bool) -> Void) {
+        var found: [[String]] = [[], [], []]
+        var answered = false
+        run(["ATSH7DF", "03", "07", "0A"], timeout: 4, { cmd, r in
+            if cmd == "03" { answered = OBD.answered(r, service: 0x43); found[0] = OBD.dtcs(r, service: 0x43) }
+            if cmd == "07" { found[1] = OBD.dtcs(r, service: 0x47) }
+            if cmd == "0A" { found[2] = OBD.dtcs(r, service: 0x4A) }
+        }, then: { [weak self] in
+            if answered { self?.publish(found[0], found[1], found[2]) }
+            then(answered)
+        })
+    }
 
     /// Read only Toyota requests; raw answers go in the report so unknown values can be decoded later.
     private func probe(then: @escaping () -> Void) {
@@ -210,9 +259,9 @@ final class Recorder: ObservableObject {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                         guard g == self.generation else { return }
                         self.run(["010709"], timeout: 4, { _, r in after = trims(r) }, then: {
-                            self.finishService(ok
+                            self.readCodes { _ in self.finishService(ok
                                 ? "ECU a confirmat ștergerea.\nTrim lung înainte: \(before)\nDupă: \(after)"
-                                : "ECU nu a confirmat. Pune contactul fără să pornești și încearcă din nou.")
+                                : "ECU nu a confirmat. Pune contactul fără să pornești și încearcă din nou.") }
                         })
                     }
                 })

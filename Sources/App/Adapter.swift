@@ -137,7 +137,9 @@ final class DemoAdapter: Adapter {
         if cmd == "2182" { return "7E80661825240523F" }
         if cmd.hasPrefix("21") { return "NO DATA" }
         if cmd == "04" { return "7E80144" }
-        if cmd == "03" || cmd == "07" || cmd == "0A" {
+        if cmd == "03" { return "7E806430201720420" }
+        if cmd == "0902" { return "NO DATA" }
+        if cmd == "07" || cmd == "0A" {
             let service = cmd == "03" ? "43" : (cmd == "07" ? "47" : "4A")
             return "7E802" + service + "00"
         }

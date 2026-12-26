@@ -43,12 +43,13 @@ extension Level {
 }
 
 enum Page: String, CaseIterable {
-    case engine = "Motor", trips = "Rapoarte", service = "Service"
+    case engine = "Motor", errors = "Erori", trips = "Rapoarte", car = "Mașina"
     var icon: String {
         switch self {
         case .engine: return "gauge.with.needle"
         case .trips: return "doc.text"
-        case .service: return "wrench.and.screwdriver"
+        case .errors: return "exclamationmark.triangle"
+        case .car: return "car"
         }
     }
 }
@@ -57,6 +58,8 @@ struct RootView: View {
     @EnvironmentObject var r: Recorder
     @State private var page = Page.engine
     @State private var drawer = false
+    @State private var setup = false
+    @AppStorage("profile") private var saved = Data()
 
     var body: some View {
         ZStack {
@@ -64,11 +67,14 @@ struct RootView: View {
             switch page {
             case .engine: EngineView()
             case .trips: TripsView()
-            case .service: ServiceView()
+            case .errors: ErrorsView()
+            case .car: CarView()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { Drawer(page: $page, open: $drawer) }
         .sheet(item: $r.finished) { FinishedSheet(trip: $0) }
+        .sheet(isPresented: $setup) { SetupSheet() }
+        .onAppear { if saved.isEmpty && !ProcessInfo.processInfo.arguments.contains("-shot") { setup = true } }
         .task { await screenshotMode() }
     }
 
@@ -79,6 +85,7 @@ struct RootView: View {
         r.quiet = true
         let mode = args[i + 1]
         if mode == "home" { return }
+        if mode == "setup" { setup = true; return }
         r.demo()
         for _ in 0..<80 {
             if (r.engine?.trip.samples.count ?? 0) > 14 { break }
@@ -87,7 +94,8 @@ struct RootView: View {
         if mode == "drawer" { drawer = true }
         if mode == "finished" { r.disconnect() }
         if mode == "reports" { r.disconnect(); r.finished = nil; page = .trips }
-        if mode == "service" { r.disconnect(); r.finished = nil; page = .service }
+        if mode == "errors" { page = .errors }
+        if mode == "car" { r.disconnect(); r.finished = nil; page = .car }
     }
 }
 
@@ -222,13 +230,13 @@ struct PrimaryButton: View {
 
 struct CopyReportButton: View {
     @EnvironmentObject var r: Recorder
-    @AppStorage("car") private var car = Report.defaultCar
+    @AppStorage("profile") private var saved = Data()
     var trip: Trip
     @State private var copied = false
     var body: some View {
         PrimaryButton(title: copied ? "Copiat. Lipește în chat." : "Copiază pentru Claude",
                       icon: copied ? "checkmark" : "doc.on.clipboard", color: copied ? Theme.good : Theme.accent) {
-            UIPasteboard.general.string = Report.prompt(trip, car: car, history: r.trips)
+            UIPasteboard.general.string = Report.prompt(trip, car: Profile.load(saved).text, history: r.trips)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { copied = false }
@@ -662,51 +670,157 @@ struct TripRow: View {
     }
 }
 
-// MARK: service
+// MARK: errors
 
-struct ServiceView: View {
+struct ErrorsView: View {
     @EnvironmentObject var r: Recorder
-    @AppStorage("car") private var car = Report.defaultCar
     @State private var confirm = false
+    var body: some View {
+        let canScan = r.phase == .recording || r.phase == .engineOff
+        let canClear = r.phase == .engineOff && !r.codes.isEmpty && !r.servicing && !r.scanning
+        ScrollView {
+            VStack(spacing: 12) {
+                Header(title: "Erori", subtitle: r.scannedAt.map { "Scanat la \($0.formatted(date: .omitted, time: .shortened))" } ?? "Încă nescanat")
+                if r.phase == .idle {
+                    PrimaryButton(title: "Conectează Carista", icon: "bolt.horizontal.fill") { r.connect() }
+                } else {
+                    PrimaryButton(title: r.scanning ? "Scanez..." : "Scanează erorile", icon: "magnifyingglass") { r.scanErrors() }
+                        .disabled(!canScan || r.scanning).opacity(canScan && !r.scanning ? 1 : 0.4)
+                    if !canScan { Text(r.status).font(.footnote).foregroundStyle(Theme.dim) }
+                }
+                if r.scannedAt != nil && r.codes.isEmpty {
+                    Card {
+                        Label("Niciun cod în calculatorul motorului", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good).font(.headline)
+                    }
+                }
+                ForEach(r.codes) { CodeCard(found: $0) }
+                if !r.codes.isEmpty {
+                    PrimaryButton(title: r.servicing ? "Lucrez..." : "Șterge toate codurile", icon: "trash", color: Theme.warn) { confirm = true }
+                        .disabled(!canClear).opacity(canClear ? 1 : 0.35)
+                    Text(r.phase == .engineOff
+                         ? "Se șterg toate deodată, standardul OBD nu permite pe rând. Codurile permanente dispar singure după reparație. Se resetează și monitoarele de ITP."
+                         : "Pentru ștergere: oprește motorul și lasă contactul pus. Codurile se șterg toate deodată.")
+                        .font(.footnote).foregroundStyle(Theme.dim)
+                }
+                if let m = r.serviceMessage { Card { Text(m).font(.footnote.monospacedDigit()) } }
+                Text("Se citește calculatorul de motor și transmisie. ABS, airbag, navigație și caroserie (coduri B și C) nu sunt scanate.")
+                    .font(.caption).foregroundStyle(Theme.dim)
+            }
+            .padding(16)
+        }
+        .confirmationDialog("Ștergi \(r.codes.map { $0.code }.joined(separator: ", "))?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Șterge toate", role: .destructive) { r.clearCodes() }
+        }
+    }
+}
+
+struct CodeCard: View {
+    var found: FoundCode
+    var body: some View {
+        let d = DTC.info(found.code)
+        let color: Color = d.severity.map { $0 >= 7 ? Theme.bad : ($0 >= 4 ? Theme.warn : Theme.accent) } ?? Theme.dim
+        Card {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(found.code).font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text(found.status).font(.caption).foregroundStyle(Theme.dim)
+                }
+                Spacer()
+                VStack(spacing: 0) {
+                    Text(d.severity.map { "\($0)/10" } ?? "?").font(.title3.weight(.bold))
+                    Text(d.severityLabel).font(.caption2)
+                }
+                .foregroundStyle(color)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            Text(d.title).font(.subheadline.weight(.semibold))
+            Text(d.advice).font(.footnote).foregroundStyle(Theme.dim)
+        }
+    }
+}
+
+// MARK: the car
+
+enum Profile {
+    static func load(_ d: Data) -> CarProfile { (try? JSONDecoder().decode(CarProfile.self, from: d)) ?? CarProfile() }
+}
+
+struct CarForm: View {
+    @EnvironmentObject var r: Recorder
+    @Binding var car: CarProfile
+    var body: some View {
+        Card {
+            SectionTitle(text: "Mașina mea")
+            if !r.vin.isEmpty {
+                Label("Serie șasiu din OBD: \(r.vin)", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.good)
+            } else {
+                Text("Seria de șasiu și marca se citesc singure la prima conectare.").font(.caption).foregroundStyle(Theme.dim)
+            }
+            field("Marca", "Lexus", $car.make)
+            field("Model", "IS 250", $car.model)
+            field("An", "2008", $car.year)
+            field("Motor", "4GR-FSE 2.5 V6", $car.engine)
+            field("Tracțiune", "AWD", $car.drive)
+            field("Kilometri", "170000", $car.km)
+            field("Modificări", "admisie, evacuare, soft...", $car.mods)
+        }
+        .onAppear(perform: fill)
+        .onChange(of: r.vin) { fill() }
+    }
+    private func fill() { if car.make.isEmpty, let m = CarProfile.make(vin: r.vin) { car.make = m } }
+    private func field(_ label: String, _ hint: String, _ text: Binding<String>) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).font(.subheadline).foregroundStyle(Theme.dim).frame(width: 92, alignment: .leading)
+            TextField(hint, text: text, axis: .vertical).autocorrectionDisabled()
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct SetupSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("profile") private var saved = Data()
+    @State private var car = CarProfile()
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Header(title: "Ce mașină ai?", subtitle: "Intră în raportul pentru diagnoză")
+                CarForm(car: $car)
+                PrimaryButton(title: "Salvează", icon: "checkmark") {
+                    saved = (try? JSONEncoder().encode(car)) ?? Data()
+                    dismiss()
+                }
+                .disabled(car.isEmpty).opacity(car.isEmpty ? 0.4 : 1)
+                Button("Mai târziu") { dismiss() }.frame(minHeight: 44)
+                Text("Turația pe trepte și calculele de motor sunt reglate pentru IS 250 (4GR-FSE).").font(.caption).foregroundStyle(Theme.dim)
+            }
+            .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.background.ignoresSafeArea())
+    }
+}
+
+struct CarView: View {
+    @AppStorage("profile") private var saved = Data()
+    @State private var car = CarProfile()
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                Header(title: "Service", subtitle: "Resetare și setări")
-                Card {
-                    SectionTitle(text: "Șterge coduri și resetează ECU motor")
-                    Text("Comanda standard OBD. Șterge martorul și codurile. Poate reseta și corecțiile de amestec învățate: vezi mai jos valorile înainte și după.")
-                        .font(.footnote).foregroundStyle(Theme.dim)
-                    Text("Resetează și monitoarele: mergi câteva zile înainte de ITP.").font(.footnote).foregroundStyle(Theme.warn)
-                    Label(r.phase == .engineOff ? "Gata: contact pus, motor oprit" : "Conectează cu contactul pus și motorul oprit",
-                          systemImage: r.phase == .engineOff ? "checkmark.circle.fill" : "info.circle")
-                        .font(.footnote).foregroundStyle(r.phase == .engineOff ? Theme.good : Theme.dim)
-                    if r.phase == .idle {
-                        Button { r.connect() } label: { Text("Conectează").frame(maxWidth: .infinity, minHeight: 40) }.buttonStyle(.bordered)
-                    }
-                    PrimaryButton(title: r.servicing ? "Lucrez..." : "Șterge și resetează", icon: "arrow.counterclockwise", color: Theme.warn) { confirm = true }
-                        .disabled(r.phase != .engineOff || r.servicing)
-                        .opacity(r.phase != .engineOff || r.servicing ? 0.35 : 1)
-                    if let m = r.serviceMessage { Text(m).font(.footnote.monospacedDigit()) }
-                }
-                Card {
-                    SectionTitle(text: "Mașina mea (intră în raport)")
-                    TextField("Modificări, km, ulei", text: $car, axis: .vertical)
-                        .lineLimit(3...8)
-                        .padding(12)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                Header(title: "Mașina", subtitle: "Se salvează automat")
+                CarForm(car: $car)
                 Card {
                     SectionTitle(text: "Codări confort")
-                    Text("Geamuri din cheie, trapă și altele nu sunt aici: cer comenzi de scriere în ECU-ul de caroserie pe care nu le pot verifica. Se fac cu Techstream.")
+                    Text("Geamuri din cheie, trapă și altele nu sunt aici: cer comenzi de scriere în calculatorul de caroserie pe care nu le pot verifica. Se fac cu Techstream.")
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
             }
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
-        .confirmationDialog("Ștergi codurile din ECU motor?", isPresented: $confirm, titleVisibility: .visible) {
-            Button("Șterge și resetează", role: .destructive) { r.clearCodes() }
-        }
+        .onAppear { car = Profile.load(saved) }
+        .onChange(of: car) { saved = (try? JSONEncoder().encode(car)) ?? Data() }
     }
 }
 
