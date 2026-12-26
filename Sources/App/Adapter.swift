@@ -134,7 +134,7 @@ final class DemoAdapter: Adapter {
     private func reply(_ cmd: String) -> String {
         let t = Date().timeIntervalSince(start)
         if cmd.hasPrefix("AT") { return "OK" }
-        if cmd == "2182" { return "7E80662825240523F" }
+        if cmd == "2182" { return "7E80661825240523F" }
         if cmd.hasPrefix("21") { return "NO DATA" }
         if cmd == "04" { return "7E80144" }
         if cmd == "03" || cmd == "07" || cmd == "0A" {

@@ -51,7 +51,7 @@ final class CoreTests: XCTestCase {
     }
 
     func testATF() {
-        let v = OBD.atf("7E80662825240523F\r>")
+        let v = OBD.atf("7E80661825240523F\r>")
         XCTAssertEqual(v.0!, 42.25, accuracy: 0.1)
         XCTAssertNil(OBD.atf("NO DATA\r>").0)
     }
