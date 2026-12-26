@@ -36,6 +36,8 @@ struct Trip: Codable, Identifiable {
     var scanned = false
     // optionale ca turele vechi sa se deschida in continuare
     var probe: [String]?
+    var readiness: [String]?
+    var mil: Bool?
     var note: String?
     var duration: Double { samples.last?.t ?? 0 }
     var distance: Double {

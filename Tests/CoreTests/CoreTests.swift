@@ -44,4 +44,55 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(r.contains("MARCAJ SOFER: zanganit"))
         XCTAssertTrue(r.contains("CRONOLOGIE"))
     }
+
+    func testGear() {
+        XCTAssertEqual(Analysis.gear(rpm: 1524, speed: 73), 6)
+        XCTAssertNil(Analysis.gear(rpm: 800, speed: 0))
+    }
+
+    func testATF() {
+        let v = OBD.atf("7E80662825240523F\r>")
+        XCTAssertEqual(v.0!, 42.25, accuracy: 0.1)
+        XCTAssertNil(OBD.atf("NO DATA\r>").0)
+    }
+
+    func testFuelCutUsesNoFuel() {
+        var t = Trip()
+        for i in 0..<10 {
+            var s = Sample(); s.t = Double(i); s.maf = 20; s.lambda1 = 1.23; s.lambdaCmd = 0.75
+            t.samples.append(s)
+        }
+        XCTAssertEqual(t.fuelLitres, 0)
+    }
+
+    func testOldTripStillOpensAndPromptIsComplete() throws {
+        let old = #"{"id":"00000000-0000-0000-0000-000000000001","start":0,"demo":false,"samples":[],"events":[],"dtcConfirmed":[],"dtcPending":[],"dtcPermanent":[],"misfires":[],"supported":[],"scanned":true}"#
+        var t = try JSONDecoder().decode(Trip.self, from: Data(old.utf8))
+        t.note = "zanganit la decelerare"
+        let p = Report.prompt(t, car: "IS250", history: [])
+        XCTAssertTrue(p.contains("CE AM OBSERVAT: zanganit la decelerare"))
+        XCTAssertTrue(p.contains("RAPORT 4GR-FSE"))
+    }
+
+    func testNegativeTrimAdviceDoesNotBlameAirLeak() {
+        let s = Analysis.trimAdvice([TrimRow(label: "x", seconds: 10, bank1: -15, bank2: -15)])
+        XCTAssertTrue(s.contains("scoate"))
+    }
+
+    func testReadiness() {
+        let r = OBD.readiness("7E80641018107E501\r>")!
+        XCTAssertTrue(r.mil)
+        XCTAssertTrue(r.lines.contains("Catalizator: incomplet"))
+        XCTAssertTrue(r.lines.contains("EVAP: complet"))
+    }
+
+    func testHealthNeedsData() {
+        XCTAssertNil(Health.of(Trip()).score)
+        var t = Trip(); t.scanned = true
+        for i in 0..<90 {
+            var s = Sample(); s.t = Double(i); s.fuelStatus = 2; s.coolant = 88; s.st1 = 0; s.lt1 = -18; s.st2 = 0; s.lt2 = -18
+            t.samples.append(s)
+        }
+        XCTAssertEqual(Health.of(t).score, 82)
+    }
 }

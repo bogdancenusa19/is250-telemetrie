@@ -134,11 +134,15 @@ final class DemoAdapter: Adapter {
     private func reply(_ cmd: String) -> String {
         let t = Date().timeIntervalSince(start)
         if cmd.hasPrefix("AT") { return "OK" }
+        if cmd == "2182" { return "7E80662825240523F" }
+        if cmd.hasPrefix("21") { return "NO DATA" }
+        if cmd == "04" { return "7E80144" }
         if cmd == "03" || cmd == "07" || cmd == "0A" {
             let service = cmd == "03" ? "43" : (cmd == "07" ? "47" : "4A")
             return "7E802" + service + "00"
         }
         if cmd.hasPrefix("06") { return "NO DATA" }
+        if cmd == "0101" { return "7E80641010007E500" }
         guard cmd.hasPrefix("01") else { return "?" }
         var bytes: [UInt8] = [0x41]
         let pids = OBD.hexBytes(String(cmd.dropFirst(2)))
@@ -173,7 +177,7 @@ final class DemoAdapter: Adapter {
         case 0x07: return 128 + 6
         case 0x09: return 128 + 2
         case 0x0C: return rpm * 4
-        case 0x0D: return wave * 110
+        case 0x0D: return rpm / [122.8, 71.2, 48.9, 34.9, 25.0, 20.5][min(5, Int(wave * 6))]
         case 0x0E: return (64 + 28 - load * 20) * 2
         case 0x0F: return 40 + 18
         case 0x10: return rpm / 120 * 2.5 * load * 1.12 * 100

@@ -13,8 +13,8 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: IS250
-        CFBundleShortVersionString: "1.0"
+        CFBundleDisplayName: Evo Scanner
+        CFBundleShortVersionString: "2.0"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIBackgroundModes: [bluetooth-central]

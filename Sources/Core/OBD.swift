@@ -109,6 +109,21 @@ enum OBD {
         return out.sorted()
     }
 
+    /// PID 01: martor de motor si monitoare de emisii (motor pe benzina).
+    static func readiness(_ raw: String) -> (mil: Bool, lines: [String])? {
+        guard let b = frames(raw)["7E8"], b.count >= 6, b[0] == 0x41, b[1] == 0x01 else { return nil }
+        let a = b[2], bb = b[3], c = b[4], d = b[5]
+        var lines: [String] = []
+        for (i, name) in ["Rateuri", "Sistem combustibil", "Componente"].enumerated() where (bb >> i) & 1 == 1 {
+            lines.append("\(name): \((bb >> (i + 4)) & 1 == 0 ? "complet" : "incomplet")")
+        }
+        let names = ["Catalizator", "Catalizator incalzit", "EVAP", "Aer secundar", "Clima", "Sonda lambda", "Incalzire sonda", "EGR/VVT"]
+        for (i, name) in names.enumerated() where (c >> i) & 1 == 1 {
+            lines.append("\(name): \((d >> i) & 1 == 0 ? "complet" : "incomplet")")
+        }
+        return (a & 0x80 != 0, lines)
+    }
+
     /// Toyota service 21 (read only): payload after "61 pid".
     static func local(_ raw: String, pid: UInt8) -> [UInt8]? {
         for (_, b) in frames(raw) where b.count > 2 && b[0] == 0x61 && b[1] == pid { return Array(b.dropFirst(2)) }

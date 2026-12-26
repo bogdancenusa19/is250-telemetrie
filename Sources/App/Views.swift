@@ -331,6 +331,13 @@ struct HomeView: View {
                         }
                         .frame(width: 118, height: 118).padding(.top, 8)
                         Text(title).font(.title2.weight(.semibold))
+                        if r.phase != .idle {
+                            VStack(alignment: .leading, spacing: 4) {
+                                LinkRow(name: "Adaptor Bluetooth", on: r.adapterOK)
+                                LinkRow(name: "Comunicare cu mașina", on: r.vehicleOK)
+                                LinkRow(name: "Date de la ECU motor", on: r.ecuOK)
+                            }
+                        }
                         Text(subtitle).font(.subheadline).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                         if r.phase == .connecting { ProgressView() }
                         ForEach(r.found, id: \.identifier) { p in
@@ -551,6 +558,7 @@ struct FinishedSheet: View {
     var trip: Trip
     @State private var note = ""
     @State private var confirmDelete = false
+    @State private var pdf: URL?
     var body: some View {
         var current = trip
         current.note = note
@@ -559,6 +567,7 @@ struct FinishedSheet: View {
             ScrollView {
                 VStack(spacing: 12) {
                     Card { TripStats(trip: trip) }
+                    HealthCard(health: Health.of(trip))
                     Card {
                         SectionTitle(text: "Ce ai observat?")
                         TextField("ex: zăngănit când am ridicat piciorul", text: $note, axis: .vertical)
@@ -569,6 +578,9 @@ struct FinishedSheet: View {
                     CopyReportButton(trip: current)
                     Verdict(insights: insights)
                     InsightList(insights: insights)
+                    TripCharts(trip: trip)
+                    Button { pdf = PDFExport.write(current) } label: { Label("Fă PDF", systemImage: "doc.richtext").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.bordered)
+                    if let pdf { ShareLink("Salvează sau trimite PDF", item: pdf).frame(minHeight: 44) }
                     ShareLink("Trimite în altă parte", item: Report.text(current)).frame(minHeight: 44)
                     Button("Șterge raportul", role: .destructive) { confirmDelete = true }.frame(minHeight: 44)
                 }
@@ -695,5 +707,89 @@ struct ServiceView: View {
         .confirmationDialog("Ștergi codurile din ECU motor?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Șterge și resetează", role: .destructive) { r.clearCodes() }
         }
+    }
+}
+
+struct LinkRow: View {
+    var name: String
+    var on: Bool
+    var body: some View {
+        Label(name, systemImage: on ? "checkmark.circle.fill" : "circle.dotted")
+            .font(.footnote).foregroundStyle(on ? Theme.good : Theme.dim)
+    }
+}
+
+struct HealthCard: View {
+    var health: Health
+    var body: some View {
+        let score = health.score
+        let color: Color = score.map { $0 >= 85 ? Theme.good : ($0 >= 65 ? Theme.warn : Theme.bad) } ?? Theme.dim
+        Card {
+            SectionTitle(text: "Scor sănătate motor")
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.08), lineWidth: 9)
+                    Circle().trim(from: 0, to: Double(score ?? 0) / 100).stroke(color, style: StrokeStyle(lineWidth: 9, lineCap: .round)).rotationEffect(.degrees(-90))
+                    Text(score.map(String.init) ?? "-").font(.system(size: 30, weight: .bold, design: .rounded))
+                }
+                .frame(width: 88, height: 88)
+                Text(score == nil ? "Date insuficiente: trebuie scanare și cel puțin un minut de mers la cald." : "Din ce s-a măsurat în această tură. Nu e o inspecție mecanică.")
+                    .font(.footnote).foregroundStyle(Theme.dim)
+            }
+            ForEach(health.parts) { p in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(p.name).font(.subheadline)
+                        Text(p.reason).font(.caption).foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    Text(p.penalty.map { $0 == 0 ? "ok" : "-\($0)" } ?? "?").font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(p.penalty.map { $0 == 0 ? Theme.good : Theme.warn } ?? Theme.dim)
+                }
+            }
+        }
+    }
+}
+
+struct TripCharts: View {
+    var trip: Trip
+    var body: some View {
+        let step = max(1, trip.samples.count / 300)
+        let s = stride(from: 0, to: trip.samples.count, by: step).map { trip.samples[$0] }
+        chart("Viteză, km/h", s) { $0.speed }
+        chart("Turație, rpm", s) { $0.rpm }
+        chart("Temperatură apă, °C", s) { $0.coolant }
+        chart("Corecție amestec banca 1, %", s) { $0.trim1 }
+    }
+    private func chart(_ title: String, _ s: [Sample], _ value: @escaping (Sample) -> Double?) -> some View {
+        Card {
+            SectionTitle(text: title)
+            Chart {
+                ForEach(Array(s.enumerated()), id: \.offset) { _, x in
+                    if let v = value(x) { LineMark(x: .value("min", x.t / 60), y: .value(title, v)).foregroundStyle(Theme.accent) }
+                }
+            }
+            .frame(height: 110)
+        }
+    }
+}
+
+enum PDFExport {
+    static func write(_ trip: Trip) -> URL? {
+        let page = CGRect(x: 0, y: 0, width: 842, height: 595) // A4 lat, ca tabelele sa incapa
+        let lines = Report.text(trip).components(separatedBy: "\n")
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: 7.5, weight: .regular), .paragraphStyle: style]
+        let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            var y = page.height
+            for line in lines {
+                if y > page.height - 40 { ctx.beginPage(); y = 30 }
+                (line as NSString).draw(in: CGRect(x: 30, y: y, width: page.width - 60, height: 10), withAttributes: attributes)
+                y += 10
+            }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("raport \(Report.day(trip.start).replacingOccurrences(of: ":", with: "-")).pdf")
+        do { try data.write(to: url); return url } catch { return nil }
     }
 }

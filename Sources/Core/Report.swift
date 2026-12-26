@@ -1,7 +1,7 @@
 import Foundation
 
 enum Report {
-    static let defaultCar = "Lexus IS250 AWD, 4GR-FSE 2.5 V6, ~170.000 km, ulei 0W-20. Admisie CAI aftermarket cu MAF mutat pe teava. Evacuare modificata."
+    static let defaultCar = "Lexus IS 250 2014 AWD, 4GR-FSE 2.5 V6, ~170.000 km, ulei 0W-20. Admisie CAI aftermarket cu MAF mutat pe teava. Evacuare modificata."
 
     /// Text gata de lipit in chat: cererea, masina, observatiile, istoricul si datele.
     static func prompt(_ trip: Trip, car: String, history: [Trip]) -> String {
@@ -57,6 +57,11 @@ enum Report {
         } else {
             out.append("Scanarea nu s-a facut in aceasta tura.")
         }
+
+        if let r = trip.readiness { out.append("Martor motor: \(trip.mil == true ? "APRINS" : "stins") | Monitoare: \(r.joined(separator: ", "))") }
+        let h = Health.of(trip)
+        out.append("\n== SCOR SANATATE: \(h.score.map { "\($0)/100" } ?? "date insuficiente") ==")
+        for p in h.parts { out.append("\(p.name): \(p.penalty.map { "-\($0)" } ?? "nemasurat") (\(p.reason))") }
 
         out.append("\n== REZUMAT ==")
         for i in Analysis.insights(trip) { out.append("- [\(tag(i.level))] \(i.title): \(i.value). \(i.detail)") }

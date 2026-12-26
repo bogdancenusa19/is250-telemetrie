@@ -17,6 +17,9 @@ final class Recorder: ObservableObject {
     @Published var serviceMessage: String?
     @Published var servicing = false
     private var hasATF = false
+    @Published var adapterOK = false
+    @Published var vehicleOK = false
+    @Published var ecuOK = false
 
     private var ble: BLEAdapter?
     private var adapter: Adapter?
@@ -50,6 +53,7 @@ final class Recorder: ObservableObject {
         }
         b.onReady = { [weak self] name in self?.initialise(demo: false, name: name) }
         b.onLost = { [weak self] in
+            self?.adapterOK = false; self?.vehicleOK = false; self?.ecuOK = false
             self?.finishTrip()
             self?.phase = .connecting
         }
@@ -71,6 +75,7 @@ final class Recorder: ObservableObject {
         adapter?.stop()
         adapter = nil; ble = nil
         phase = .idle; found = []; status = "Neconectat"
+        adapterOK = false; vehicleOK = false; ecuOK = false
     }
 
     // MARK: ELM setup
@@ -93,7 +98,8 @@ final class Recorder: ObservableObject {
 
     private func initialise(demo: Bool, name: String) {
         generation += 1
-        found = []; supported = []; silent = 0
+        adapterOK = true; vehicleOK = false; ecuOK = false
+        found = []; supported = []; silent = 0; hasATF = false; servicing = false
         status = "Initializare \(name)..."
         run(["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT2", "ATSP6", "0100", "0120", "0140"], { [weak self] cmd, reply in
             guard cmd.hasPrefix("01"), let base = Int(cmd.dropFirst(2), radix: 16) else { return }
@@ -108,6 +114,7 @@ final class Recorder: ObservableObject {
                 }
                 return
             }
+            self.vehicleOK = true
             var t = Trip()
             t.demo = demo
             t.supported = self.supported.sorted().map { String(format: "%02X", $0) }
@@ -126,9 +133,13 @@ final class Recorder: ObservableObject {
         lastScan = Date()
         var confirmed: [String] = [], pending: [String] = [], permanent: [String] = []
         var misfires: [Int: [String]] = [:]
-        let commands = ["03", "07", "0A", "06A2", "06A3", "06A4", "06A5", "06A6", "06A7"]
-        run(commands, timeout: 4, { cmd, reply in
-            if cmd == "03" { confirmed = OBD.dtcs(reply, service: 0x43) }
+        let commands = ["0101", "03", "07", "0A", "06A2", "06A3", "06A4", "06A5", "06A6", "06A7"]
+        run(commands, timeout: 4, { [weak self] cmd, reply in
+            guard let self = self else { return }
+            if cmd == "0101" {
+                if let r = OBD.readiness(reply) { self.engine?.trip.readiness = r.lines; self.engine?.trip.mil = r.mil }
+            }
+            else if cmd == "03" { confirmed = OBD.dtcs(reply, service: 0x43) }
             else if cmd == "07" { pending = OBD.dtcs(reply, service: 0x47) }
             else if cmd == "0A" { permanent = OBD.dtcs(reply, service: 0x4A) }
             else {
@@ -143,7 +154,7 @@ final class Recorder: ObservableObject {
             self.engine?.trip.dtcPermanent = permanent
             self.engine?.trip.misfires = misfires.keys.sorted().map { "cil \($0): " + misfires[$0]!.joined(separator: ", ") }
             self.engine?.trip.scanned = true
-            then?()
+            self.probe { then?() }
         })
     }
 
@@ -231,6 +242,7 @@ final class Recorder: ObservableObject {
             let v = OBD.mode01(reply)
             if v.isEmpty { self.silent += 1; return }
             self.silent = 0
+            if !self.ecuOK { self.ecuOK = true }
             for (k, x) in v { self.engine?.values[k] = x }
         }, then: { [weak self] in
             guard let self = self, self.engine != nil else { return }
@@ -249,7 +261,8 @@ final class Recorder: ObservableObject {
             self.engine?.tick(t)
             self.live = self.engine!.snapshot(t)
             if Date().timeIntervalSince(self.lastSave) > 30 { self.lastSave = Date(); self.save() }
-            if self.scanRequested || Date().timeIntervalSince(self.lastScan) > 600 {
+            if self.hasATF && self.cycle % 12 == 0 && !self.scanRequested { self.readATF { self.poll() } }
+            else if self.scanRequested || Date().timeIntervalSince(self.lastScan) > 600 {
                 self.scanRequested = false
                 self.scanFaults { self.poll() } } else { self.poll() }
         })
@@ -316,6 +329,17 @@ final class Recorder: ObservableObject {
         c.body = "Tura de \(max(1, Int(t.duration / 60))) min e salvată. Atinge pentru raport."
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: t.id.uuidString, content: c, trigger: nil))
+    }
+
+    func update(_ t: Trip) {
+        guard let d = try? JSONEncoder().encode(t) else { return }
+        try? d.write(to: folder.appendingPathComponent(t.id.uuidString + ".json"), options: .atomic)
+        load()
+    }
+
+    func deleteAll() {
+        for t in trips { try? FileManager.default.removeItem(at: folder.appendingPathComponent(t.id.uuidString + ".json")) }
+        load()
     }
 
     func delete(_ t: Trip) {
