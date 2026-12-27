@@ -42,6 +42,8 @@ struct Trip: Codable, Identifiable {
     var note: String?
     /// nil = Lexusul; altfel numele masinii scanate
     var vehicle: String?
+    var pulls: [Pull]?
+    var shifts: [Shift]?
     var diesel: Bool?
     var guest: Bool { vehicle != nil }
     var duration: Double { samples.last?.t ?? 0 }

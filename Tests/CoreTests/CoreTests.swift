@@ -121,6 +121,25 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(p.contains("MASINA: Lexus"))
     }
 
+    func testPullAndShift() {
+        var e = Engine(trip: Trip())
+        var t = 0.0
+        while t < 12 {
+            let hard = t < 9
+            let kmh = hard ? 20 + t * 11 : 70
+            let ratio = hard ? ([122.8, 71.2, 48.9].first { kmh * $0 < 6300 } ?? 34.9) : 34.9
+            e.values = [0x0C: kmh * ratio, 0x0D: kmh, 0x11: hard ? 85 : 15, 0x04: 80, 0x10: 120, 0x05: 90]
+            e.tick(t); t += 0.3
+        }
+        XCTAssertEqual(e.trip.pulls?.count, 1)
+        XCTAssertEqual(e.trip.pulls?.first?.hp ?? 0, 150, accuracy: 0.1)
+        XCTAssertEqual(e.trip.shifts?.count, 2)
+        XCTAssertEqual(e.trip.shifts?.first?.from, 1)
+        XCTAssertEqual(e.trip.shifts?.first?.to, 2)
+        XCTAssertEqual(e.trip.shifts?.first?.verdict, "bine")
+        XCTAssertTrue(Report.text(e.trip).contains("PUTERE SI CUPLU"))
+    }
+
     func testVIN() {
         let raw = "7E81014490201574155\r7E8215A5A5A38563936\r7E82241303031323334\r>"
         XCTAssertEqual(OBD.vin(raw), "WAUZZZ8V96A001234")

@@ -73,6 +73,7 @@ enum Report {
 
         out.append("\n== REZUMAT ==")
         for i in Analysis.insights(trip) { out.append("- [\(tag(i.level))] \(i.title): \(i.value). \(i.detail)") }
+        out += Power.report(trip)
         out.append(range("RPM", s.map { $0.rpm }, 0))
         if trip.guest {
             out.append(range("Presiune admisie kPa", s.compactMap { $0.map }, 0))

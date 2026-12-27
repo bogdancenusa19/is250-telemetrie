@@ -9,6 +9,7 @@ struct Engine {
     private var baseline: [String: (mean: Double, count: Int)] = [:]
     private var lastRecent = -1.0, lastSample = -1.0
     private var lastEvent: [String: Double] = [:]
+    private var pull: [Sample] = []
 
     init(trip: Trip) { self.trip = trip }
 
@@ -33,6 +34,7 @@ struct Engine {
             lastRecent = t
             let s = snapshot(t)
             detect(s)
+            track(s)
             recent.append(s)
             recent.removeAll { t - $0.t > 15 }
         }
@@ -67,6 +69,23 @@ struct Engine {
         if let c = s.coolant, c > 103 { event("supraincalzire", "lichid \(Int(c)) C", s, every: 60) }
         if let v = s.volts, v < 12.8 { event("tensiune mica", "\(Analysis.f(v, 2)) V cu motorul pornit", s, every: 120) }
         if !trip.guest, let r = s.rail, r < 3, s.load > 60 { event("presiune rampa mica", "\(Analysis.f(r)) MPa la sarcina \(Int(s.load))%", s, every: 10) }
+    }
+
+    /// Acceleratii si schimbari de treapta, la rata mare de citire (inainte ca s sa intre in recent).
+    private mutating func track(_ s: Sample) {
+        if s.throttle > (pull.isEmpty ? 55 : 40) { pull.append(s) }
+        else { closePull() }
+        if let low = recent.last, s.rpm >= low.rpm - 100, let shift = Power.shift(low: low, before: recent),
+           shift.t > (trip.shifts?.last?.t ?? -10) + 1.2, (trip.shifts?.count ?? 0) < 300 {
+            trip.shifts = (trip.shifts ?? []) + [shift]
+        }
+    }
+
+    mutating func closePull() {
+        defer { pull = [] }
+        if let p = Power.pull(pull, diesel: trip.diesel == true), (trip.pulls?.count ?? 0) < 60 {
+            trip.pulls = (trip.pulls ?? []) + [p]
+        }
     }
 
     mutating func mark(_ note: String, t: Double) {

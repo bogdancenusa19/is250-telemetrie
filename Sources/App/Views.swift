@@ -599,6 +599,7 @@ struct FinishedSheet: View {
             ScrollView {
                 VStack(spacing: 12) {
                     Card { TripStats(trip: trip) }
+                    PowerCard(trip: trip)
                     HealthCard(health: Health.of(trip))
                     Card {
                         SectionTitle(text: "Ce ai observat?")
@@ -962,6 +963,75 @@ struct HealthCard: View {
                 }
             }
         }
+    }
+}
+
+struct PowerCard: View {
+    var trip: Trip
+    @State private var all = false
+    var body: some View {
+        let pulls = trip.pulls ?? []
+        let shifts = (trip.shifts ?? []).filter { $0.throttle >= 40 }
+        Card {
+            SectionTitle(text: "Putere și cuplu (estimat)")
+            if let s = Power.summary(trip) {
+                HStack {
+                    value("Maxim", s.maxHP, "CP", trip.guest ? nil : Power.stockHP)
+                    value("Cuplu maxim", pulls.compactMap { $0.nm }.max(), "Nm", trip.guest ? nil : Power.stockNm)
+                    value("Medie în mers", s.avgHP, "CP", nil)
+                }
+            } else {
+                Text(trip.diesel == true ? "La diesel nu se poate estima din debitul de aer." : "Date insuficiente.").font(.footnote).foregroundStyle(Theme.dim)
+            }
+            if pulls.isEmpty {
+                Text("Nicio accelerație serioasă în tura asta.").font(.footnote).foregroundStyle(Theme.dim)
+            }
+            ForEach(Array((all ? pulls : Array(pulls.suffix(5))).enumerated()), id: \.offset) { _, p in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(Analysis.f(p.fromSpeed, 0)) → \(Analysis.f(p.toSpeed, 0)) km/h").font(.subheadline.weight(.semibold))
+                        Text("\(Report.clock(p.t)) · \(Analysis.f(p.seconds)) s · până la \(Analysis.f(p.maxRPM, 0)) rpm").font(.caption).foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    if p.hp != nil {
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text("\(Analysis.f(p.hp, 0)) CP").font(.subheadline.weight(.semibold))
+                            Text("\(Analysis.f(p.nm, 0)) Nm").font(.caption).foregroundStyle(Theme.dim)
+                        }
+                        .monospacedDigit()
+                    }
+                }
+            }
+            if !shifts.isEmpty {
+                Divider().overlay(Color.white.opacity(0.08))
+                SectionTitle(text: "Schimbări de treaptă în accelerație")
+                ForEach(all ? shifts : Array(shifts.suffix(6))) { s in
+                    HStack {
+                        Text(s.from != nil && s.to != nil && !trip.guest ? "\(s.from!) → \(s.to!)" : "în sus").font(.subheadline.weight(.semibold)).frame(width: 52, alignment: .leading)
+                        Text("\(Analysis.f(s.fromRPM, 0)) → \(Analysis.f(s.toRPM, 0)) rpm · ~\(Analysis.f(s.seconds)) s").font(.caption.monospacedDigit()).foregroundStyle(Theme.dim)
+                        Spacer()
+                        if !trip.guest {
+                            Text(s.verdict).font(.caption.weight(.semibold)).foregroundStyle(s.verdict == "bine" ? Theme.good : (s.verdict == "relaxată" ? Theme.dim : Theme.warn))
+                        }
+                    }
+                }
+            }
+            if pulls.count > 5 || shifts.count > 6 {
+                Button(all ? "Mai puține" : "Arată tot") { all.toggle() }.font(.footnote).frame(minHeight: 32)
+            }
+            Text("Calculat din aerul aspirat, nu măsurat pe stand. Bun ca să compari turele între ele.").font(.caption).foregroundStyle(Theme.dim)
+        }
+    }
+    private func value(_ label: String, _ v: Double?, _ unit: String, _ stock: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundStyle(Theme.dim)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(Analysis.f(v, 0)).font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(unit).font(.caption).foregroundStyle(Theme.dim)
+            }
+            if let stock, let v { Text("\(Analysis.f(v / stock * 100, 0))% din stoc").font(.caption2).foregroundStyle(Theme.dim) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

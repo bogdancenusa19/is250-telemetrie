@@ -476,6 +476,7 @@ final class Recorder: ObservableObject {
     }
 
     private func finishTrip() {
+        engine?.closePull()
         generation += 1
         if let t = engine?.trip, t.samples.count > 10 {
             save(); load()

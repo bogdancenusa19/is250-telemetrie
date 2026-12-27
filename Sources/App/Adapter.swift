@@ -174,8 +174,12 @@ final class DemoAdapter: Adapter {
 
     private func value(_ p: UInt8, _ t: Double) -> Double {
         let wave = (sin(t / 9) + 1) / 2
-        let hard = sin(t / 23) > 0.85
-        let rpm = hard ? 4200 + 1800 * wave : 800 + 1900 * wave
+        // o acceleratie de 9 s cu schimbari la 6300, apoi croaziera
+        let phase = t.truncatingRemainder(dividingBy: 30)
+        let hard = phase < 9
+        let kmh = hard ? 20 + phase * 11 : 45 + 20 * wave
+        let ratio = hard ? ([122.8, 71.2, 48.9].first { kmh * $0 < 6300 } ?? 34.9) : 34.9
+        let rpm = kmh * ratio
         let load = hard ? 0.92 : 0.18 + 0.45 * wave
         switch p {
         case 0x03: return 2 * 256
@@ -185,7 +189,7 @@ final class DemoAdapter: Adapter {
         case 0x07: return 128 + 6
         case 0x09: return 128 + 2
         case 0x0C: return rpm * 4
-        case 0x0D: return rpm / [122.8, 71.2, 48.9, 34.9, 25.0, 20.5][min(5, Int(wave * 6))]
+        case 0x0D: return kmh
         case 0x0E: return (64 + 28 - load * 20) * 2
         case 0x0F: return 40 + 18
         case 0x10: return rpm / 120 * 2.5 * load * 1.12 * 100
