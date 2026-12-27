@@ -24,6 +24,15 @@ final class Recorder: ObservableObject {
     @Published var scannedAt: Date?
     @Published var scanning = false
     @Published var vin = UserDefaults.standard.string(forKey: "vin") ?? ""
+    /// false = Lexusul (implicit), true = masina altcuiva
+    @Published var guest = false
+    @Published var guestVin = ""
+    @Published var guestName = ""
+    @Published var protocolName = ""
+    @Published var looksForeign = false
+    @Published var modules: [CarModule] = []
+    @Published var moduleProgress: Double?
+    @Published var modulesAt: Date?
 
     private var ble: BLEAdapter?
     private var adapter: Adapter?
@@ -45,8 +54,14 @@ final class Recorder: ObservableObject {
 
     // MARK: connection
 
-    func connect() {
+    private func reset(guest other: Bool) {
+        guest = other; guestVin = ""; guestName = ""; protocolName = ""; looksForeign = false
+        codes = []; scannedAt = nil; modules = []; modulesAt = nil; serviceMessage = nil
+    }
+
+    func connect(other: Bool = false) {
         disconnect()
+        reset(guest: other)
         phase = .connecting; found = []
         if !quiet { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         let b = BLEAdapter()
@@ -67,8 +82,9 @@ final class Recorder: ObservableObject {
 
     func pick(_ p: CBPeripheral) { found = []; ble?.connect(p) }
 
-    func demo() {
+    func demo(other: Bool = false) {
         disconnect()
+        reset(guest: other)
         phase = .connecting
         adapter = DemoAdapter()
         initialise(demo: true, name: "Simulator")
@@ -80,7 +96,7 @@ final class Recorder: ObservableObject {
         adapter = nil; ble = nil
         phase = .idle; found = []; status = "Neconectat"
         adapterOK = false; vehicleOK = false; ecuOK = false
-        scanning = false; servicing = false
+        scanning = false; servicing = false; moduleProgress = nil
     }
 
     // MARK: ELM setup
@@ -104,15 +120,22 @@ final class Recorder: ObservableObject {
     private func initialise(demo: Bool, name: String) {
         generation += 1
         adapterOK = true; vehicleOK = false; ecuOK = false
-        found = []; supported = []; silent = 0; hasATF = false; servicing = false; scanning = false
+        found = []; supported = []; silent = 0; hasATF = false; servicing = false; scanning = false; moduleProgress = nil
         status = "Initializare \(name)..."
-        run(["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT2", "ATSP6", "0100", "0120", "0140"], { [weak self] cmd, reply in
+        var diesel: Bool?
+        run(["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT2", guest ? "ATSP0" : "ATSP6", "0100", "0120", "0140", "ATDPN", "0151"], { [weak self] cmd, reply in
+            if cmd == "ATDPN" {
+                let p = reply.uppercased().filter { $0.isHexDigit }
+                self?.protocolName = String(p.suffix(1))
+                return
+            }
+            if cmd == "0151" { diesel = OBD.mode01(reply)[0x51].map { $0 == 4 }; return }
             guard cmd.hasPrefix("01"), let base = Int(cmd.dropFirst(2), radix: 16) else { return }
             self?.supported.formUnion(OBD.supported(reply, base: base))
         }, then: { [weak self] in
             guard let self = self else { return }
             if self.supported.isEmpty {
-                self.status = "Mașina nu răspunde. Pune contactul."
+                self.status = self.guest ? "Mașina nu răspunde. Pune contactul. Mașinile fără CAN (de obicei dinainte de 2008) nu sunt suportate." : "Mașina nu răspunde. Pune contactul."
                 let gen = self.generation
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     if gen == self.generation { self.initialise(demo: demo, name: name) }
@@ -122,6 +145,8 @@ final class Recorder: ObservableObject {
             self.vehicleOK = true
             var t = Trip()
             t.demo = demo
+            t.diesel = diesel
+            if self.guest { t.vehicle = self.guestName.isEmpty ? "Altă mașină" : self.guestName }
             t.supported = self.supported.sorted().map { String(format: "%02X", $0) }
             self.engine = Engine(trip: t)
             self.startTime = Date(); self.lastSave = Date(); self.cycle = 0
@@ -143,7 +168,7 @@ final class Recorder: ObservableObject {
         run(commands, timeout: 4, { [weak self] cmd, reply in
             guard let self = self else { return }
             if cmd == "0902" {
-                if let v = OBD.vin(reply) { self.vin = v; if self.engine?.trip.demo == false { UserDefaults.standard.set(v, forKey: "vin") } }
+                if let v = OBD.vin(reply) { self.readVIN(v) }
             }
             else if cmd == "0101" {
                 if let r = OBD.readiness(reply) { self.engine?.trip.readiness = r.lines; self.engine?.trip.mil = r.mil }
@@ -165,8 +190,99 @@ final class Recorder: ObservableObject {
             self.engine?.trip.scanned = answered
             if answered { self.publish(confirmed, pending, permanent) }
             self.scanning = false
-            self.probe { then?() }
+            if self.guest { then?() } else { self.probe { then?() } }
         })
+    }
+
+    private func readVIN(_ v: String) {
+        if guest {
+            guestVin = v
+            if guestName.isEmpty { rename(names[v] ?? CarProfile.make(vin: v) ?? "Altă mașină") }
+            return
+        }
+        // Lexusul: o serie de alta masina nu se salveaza peste a lui
+        let other = (CarProfile.make(vin: v).map { $0 != "Lexus" } ?? false) || (!vin.isEmpty && vin != v && !v.hasPrefix("JTH"))
+        looksForeign = other
+        if other { return }
+        vin = v
+        if engine?.trip.demo == false { UserDefaults.standard.set(v, forKey: "vin") }
+    }
+
+    private var names: [String: String] { UserDefaults.standard.dictionary(forKey: "guests") as? [String: String] ?? [:] }
+
+    func rename(_ name: String) {
+        guestName = name
+        engine?.trip.vehicle = name.isEmpty ? "Altă mașină" : name
+        if !guestVin.isEmpty && !name.isEmpty {
+            var all = names; all[guestVin] = name
+            UserDefaults.standard.set(all, forKey: "guests")
+        }
+    }
+
+    // MARK: modules of another car (read only)
+
+    /// Intreaba fiecare adresa de diagnoza cine raspunde, apoi citeste codurile celor gasite.
+    func findModules() {
+        guard phase == .engineOff, !servicing, !scanning, moduleProgress == nil, adapter != nil else { return }
+        moduleProgress = 0; serviceMessage = nil; modules = []; modulesAt = nil
+        generation += 1
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self, gen == self.generation else { return }
+            var running = false
+            self.run(["ATSH7DF", "010C"], { c, r in if c == "010C" { running = (OBD.mode01(r)[0x0C] ?? 0) > 300 } }, then: {
+                if running && !self.demoMode { self.moduleProgress = nil; self.finishService("Motorul merge. Oprește-l și lasă doar contactul."); return }
+                self.run(["ATCM700", "ATCF700", "ATST20"], { _, _ in }, then: { self.discover(0x700, []) })
+            })
+        }
+    }
+
+    private func discover(_ address: Int, _ found: [(Int, String)]) {
+        if address > 0x7E7 { read(found, []); return }
+        if address == 0x7DF { discover(address + 1, found); return }
+        moduleProgress = Double(address - 0x700) / Double(0xE8) * 0.8
+        var hit: String?
+        run([String(format: "ATSH%03X", address), "3E00"], timeout: 1, { c, r in
+            if c == "3E00" { hit = Modules.responder(r) }
+        }, then: { [weak self] in
+            self?.discover(address + 1, hit.map { found + [(address, $0)] } ?? found)
+        })
+    }
+
+    private func read(_ left: [(Int, String)], _ done: [CarModule]) {
+        guard let (address, answer) = left.first else {
+            run(["ATAR", "ATFCSM0", "ATST32", "ATSH7DF"], { _, _ in }, then: { [weak self] in
+                guard let self = self else { return }
+                self.modules = done; self.modulesAt = Date(); self.moduleProgress = nil
+                self.waitForStart(since: Date())
+            })
+            return
+        }
+        moduleProgress = 0.8 + 0.2 * Double(done.count) / Double(done.count + left.count)
+        let a = String(format: "%03X", address)
+        var codes: [String]?
+        let make = CarProfile.make(vin: guestVin)
+        run(["ATSH" + a, "ATCRA" + answer, "ATFCSH" + a, "ATFCSD300000", "ATFCSM1", "1902AF"], timeout: 4, { c, r in
+            if c == "1902AF" { codes = Modules.uds(r) }
+        }, then: { [weak self] in
+            guard let self = self else { return }
+            let finish = {
+                let m = CarModule(address: a, name: Modules.name(address, make: make), codes: codes)
+                self.read(Array(left.dropFirst()), done + [m])
+            }
+            if codes != nil { finish(); return }
+            self.run(["1802FF00"], timeout: 4, { _, r in codes = Modules.kwp(r) }, then: finish)
+        })
+    }
+
+    private var demoMode: Bool { adapter is DemoAdapter }
+
+    /// Doar pentru capturile de ecran: opreste "motorul" demo.
+    func demoStop() {
+        generation += 1
+        finishTrip()
+        finished = nil
+        phase = .engineOff
     }
 
     func requestScan() { scanRequested = true }

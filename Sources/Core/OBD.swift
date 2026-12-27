@@ -2,7 +2,7 @@ import Foundation
 
 enum OBD {
     // Mode 01 data length per PID
-    static let len: [UInt8: Int] = [0x01:4, 0x03:2, 0x04:1, 0x05:1, 0x06:1, 0x07:1, 0x08:1, 0x09:1, 0x0C:2, 0x0D:1, 0x0E:1, 0x0F:1,
+    static let len: [UInt8: Int] = [0x01:4, 0x03:2, 0x04:1, 0x05:1, 0x0B:1, 0x2C:1, 0x51:1, 0x06:1, 0x07:1, 0x08:1, 0x09:1, 0x0C:2, 0x0D:1, 0x0E:1, 0x0F:1,
         0x10:2, 0x11:1, 0x15:2, 0x19:2, 0x1F:2, 0x23:2, 0x24:4, 0x28:4, 0x2E:1, 0x33:1, 0x34:4, 0x38:4, 0x3C:2, 0x3E:2, 0x42:2,
         0x44:2, 0x46:1, 0x49:1, 0x5C:1]
 
@@ -16,7 +16,8 @@ enum OBD {
         case 0x05, 0x0F, 0x46, 0x5C: return a - 40
         case 0x06, 0x07, 0x08, 0x09: return (a - 128) / 1.28
         case 0x0C: return w / 4
-        case 0x0D, 0x33: return a
+        case 0x0B, 0x0D, 0x33, 0x51: return a
+        case 0x2C: return a / 2.55
         case 0x0E: return a / 2 - 64
         case 0x10: return w / 100
         case 0x15, 0x19: return a / 200                       // rear O2 volts
@@ -30,13 +31,15 @@ enum OBD {
     }
 
     /// Parses an ELM327 reply (ATH1, ATS0, 11 bit CAN) into payload bytes per ECU header, joining ISO-TP frames.
-    static func frames(_ raw: String) -> [String: [UInt8]] {
+    static func frames(_ raw: String, prefix: String = "7E") -> [String: [UInt8]] {
         var perECU: [String: [[UInt8]]] = [:]
         for part in raw.uppercased().split(whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == ">" }) {
             let line = String(part).replacingOccurrences(of: " ", with: "")
-            guard line.count >= 5, line.hasPrefix("7E"), line.allSatisfy({ $0.isHexDigit }) else { continue }
+            guard line.count >= 5, line.hasPrefix(prefix), line.allSatisfy({ $0.isHexDigit }) else { continue }
             let head = String(line.prefix(3))
             let data = hexBytes(String(line.dropFirst(3)))
+            // "raspuns in asteptare" (7F xx 78): vine inaintea raspunsului real
+            if data.count >= 4 && data[0] == 3 && data[1] == 0x7F && data[3] == 0x78 { continue }
             if !data.isEmpty { perECU[head, default: []].append(data) }
         }
         var out: [String: [UInt8]] = [:]

@@ -121,6 +121,7 @@ final class BLEAdapter: NSObject, Adapter, CBCentralManagerDelegate, CBPeriphera
 final class DemoAdapter: Adapter {
     private var alive = true
     private let start = Date()
+    private var header = "7DF"
 
     func stop() { alive = false }
 
@@ -133,7 +134,12 @@ final class DemoAdapter: Adapter {
 
     private func reply(_ cmd: String) -> String {
         let t = Date().timeIntervalSince(start)
+        if cmd.hasPrefix("ATSH") { header = String(cmd.dropFirst(4)) }
+        if cmd == "ATDPN" { return "A6" }
         if cmd.hasPrefix("AT") { return "OK" }
+        if cmd == "3E00" { return header == "715" ? "77F027E00" : (header == "713" ? "77D027E00" : "NO DATA") }
+        if cmd == "1902AF" { return header == "715" ? "77F075902FF90101B09" : "77D035902FF" }
+        if cmd == "0151" { return "7E803415101" }
         if cmd == "2182" { return "7E80661825240523F" }
         if cmd.hasPrefix("21") { return "NO DATA" }
         if cmd == "04" { return "7E80144" }

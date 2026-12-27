@@ -68,7 +68,7 @@ struct RootView: View {
             case .engine: EngineView()
             case .trips: TripsView()
             case .errors: ErrorsView()
-            case .car: CarView()
+            case .car: if r.guest && r.phase != .idle { GuestCarView() } else { CarView() }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { Drawer(page: $page, open: $drawer) }
@@ -85,6 +85,14 @@ struct RootView: View {
         r.quiet = true
         let mode = args[i + 1]
         if mode == "home" { return }
+        if mode == "other" {
+            r.demo(other: true)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            page = .errors
+            r.demoStop()
+            r.findModules()
+            return
+        }
         if mode == "setup" { setup = true; return }
         r.demo()
         for _ in 0..<80 {
@@ -330,7 +338,8 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Header(title: "IS250", subtitle: "4GR-FSE · AWD")
+                Header(title: r.guest && r.phase != .idle ? (r.guestName.isEmpty ? "Altă mașină" : r.guestName) : "IS250",
+                       subtitle: r.guest && r.phase != .idle ? "Diagnoză OBD standard" : "4GR-FSE · AWD")
                 Card {
                     VStack(spacing: 12) {
                         ZStack {
@@ -360,6 +369,12 @@ struct HomeView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
+                }
+                if r.phase == .idle {
+                    Button { r.connect(other: true) } label: {
+                        Label("Diagnoză pe altă mașină", systemImage: "car.2").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.bordered)
                 }
                 if let last = r.trips.first { LastTripCard(trip: last) }
             }
@@ -398,7 +413,7 @@ struct TripStats: View {
         HStack(spacing: 12) {
             item("Durată", Analysis.f(trip.duration < 60 ? trip.duration : trip.duration / 60, 0), trip.duration < 60 ? "s" : "min")
             item("Distanță", Analysis.f(km, 1), "km")
-            item("Consum est.", km > 0.5 ? Analysis.f(trip.fuelLitres / km * 100, 1) : "-", "L/100")
+            item("Consum est.", km > 0.5 && !trip.guest ? Analysis.f(trip.fuelLitres / km * 100, 1) : "-", "L/100")
         }
     }
     private func item(_ label: String, _ value: String, _ unit: String) -> some View {
@@ -416,11 +431,12 @@ struct TripStats: View {
 
 struct Tachometer: View {
     var sample: Sample
+    var guest = false
     private var cold: Bool { (sample.coolant ?? 99) < 70 }
     var body: some View {
         let limit = cold ? 3500.0 : 6200.0
         let over = sample.rpm > limit
-        let gear = Analysis.gear(rpm: sample.rpm, speed: sample.speed)
+        let gear = guest ? nil : Analysis.gear(rpm: sample.rpm, speed: sample.speed)
         ZStack {
             arc(1).foregroundStyle(Color.white.opacity(0.07))
             arc(min(sample.rpm, 7000) / 7000)
@@ -434,7 +450,7 @@ struct Tachometer: View {
             }
             VStack {
                 Spacer()
-                Text(gear.map { "treapta \($0)" } ?? (sample.speed < 2 ? "pe loc" : "treapta -"))
+                Text(gear.map { "treapta \($0)" } ?? (sample.speed < 2 ? "pe loc" : (guest ? "în mers" : "treapta -")))
                     .font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Color.white.opacity(0.09), in: Capsule())
             }
@@ -463,18 +479,26 @@ struct LiveView: View {
                     Spacer()
                     Button("Încheie") { r.disconnect() }.font(.footnote.weight(.semibold)).buttonStyle(.bordered)
                 }
-                Tachometer(sample: s)
+                if r.looksForeign {
+                    Card {
+                        Label("Seria de șasiu nu pare a Lexusului tău", systemImage: "car.2").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warn)
+                        Button("Treci pe altă mașină") { r.connect(other: true) }.buttonStyle(.bordered)
+                    }
+                }
+                Tachometer(sample: s, guest: r.guest)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     Tile(icon: "thermometer.medium", label: cold ? "Apă (rece)" : "Apă", value: Analysis.f(s.coolant, 0), unit: "°C", color: cold ? .cyan : ((s.coolant ?? 0) > 102 ? Theme.bad : .white))
-                    Tile(icon: "gearshape.2", label: "Ulei cutie", value: Analysis.f(s.atf1, 0), unit: "°C", color: (s.atf1 ?? 0) > 100 ? Theme.warn : .white)
-                    Tile(icon: "wind", label: "Aer admisie", value: Analysis.f(s.iat, 0), unit: "°C")
-                    Tile(icon: "bolt", label: "Avans", value: Analysis.f(s.timing, 1), unit: "°")
-                    Tile(icon: "aqi.medium", label: "MAF", value: Analysis.f(s.maf, 1), unit: "g/s")
+                    if !r.guest { Tile(icon: "gearshape.2", label: "Ulei cutie", value: Analysis.f(s.atf1, 0), unit: "°C", color: (s.atf1 ?? 0) > 100 ? Theme.warn : .white) }
+                    if !r.guest || engine.values[0x0F] != nil { Tile(icon: "wind", label: "Aer admisie", value: Analysis.f(s.iat, 0), unit: "°C") }
+                    if !r.guest || engine.values[0x0E] != nil { Tile(icon: "bolt", label: "Avans", value: Analysis.f(s.timing, 1), unit: "°") }
+                    if !r.guest || engine.values[0x10] != nil { Tile(icon: "aqi.medium", label: "MAF", value: Analysis.f(s.maf, 1), unit: "g/s") }
+                    if r.guest && s.map != nil { Tile(icon: "gauge.medium", label: "Pres. admisie", value: Analysis.f(s.map, 0), unit: "kPa") }
+                    if r.guest && s.rail != nil { Tile(icon: "fuelpump", label: "Rampă", value: Analysis.f(s.rail, 0), unit: "MPa") }
                     Tile(icon: "minus.plus.batteryblock", label: "Baterie", value: Analysis.f(s.volts, 1), unit: "V")
                 }
-                TrimCard(sample: s)
+                if !r.guest || s.trim1 != nil { TrimCard(sample: s) }
                 Verdict(insights: insights)
-                TraceCard(samples: engine.recent)
+                if !r.guest || engine.values[0x0E] != nil { TraceCard(samples: engine.recent) }
                 InsightList(insights: insights)
                 FaultsCard(trip: engine.trip)
                 CopyReportButton(trip: engine.trip)
@@ -656,6 +680,7 @@ struct TripRow: View {
             HStack {
                 Text(Theme.date(trip.start)).font(.headline)
                 if trip.demo { Text("demo").font(.caption).foregroundStyle(Theme.warn) }
+                if let v = trip.vehicle { Text(v).font(.caption).foregroundStyle(Theme.accent).lineLimit(1) }
                 Spacer()
                 Button { confirm = true } label: { Image(systemName: "trash").foregroundStyle(Theme.bad).frame(width: 44, height: 32) }
                     .buttonStyle(.plain)
@@ -676,8 +701,8 @@ struct ErrorsView: View {
     @EnvironmentObject var r: Recorder
     @State private var confirm = false
     var body: some View {
-        let canScan = r.phase == .recording || r.phase == .engineOff
-        let canClear = r.phase == .engineOff && !r.codes.isEmpty && !r.servicing && !r.scanning
+        let canScan = (r.phase == .recording || r.phase == .engineOff) && r.moduleProgress == nil
+        let canClear = r.phase == .engineOff && !r.codes.isEmpty && !r.servicing && !r.scanning && r.moduleProgress == nil
         ScrollView {
             VStack(spacing: 12) {
                 Header(title: "Erori", subtitle: r.scannedAt.map { "Scanat la \($0.formatted(date: .omitted, time: .shortened))" } ?? "Încă nescanat")
@@ -703,7 +728,8 @@ struct ErrorsView: View {
                         .font(.footnote).foregroundStyle(Theme.dim)
                 }
                 if let m = r.serviceMessage { Card { Text(m).font(.footnote.monospacedDigit()) } }
-                Text("Se citește calculatorul de motor și transmisie. ABS, airbag, navigație și caroserie (coduri B și C) nu sunt scanate.")
+                if r.guest && r.phase != .idle { ModulesSection() }
+                Text(r.guest ? "Butonul de ștergere acționează doar pe codurile de motor și transmisie. Din celelalte module doar se citește." : "Se citește calculatorul de motor și transmisie. ABS, airbag, navigație și caroserie (coduri B și C) nu sunt scanate.")
                     .font(.caption).foregroundStyle(Theme.dim)
             }
             .padding(16)
@@ -737,6 +763,80 @@ struct CodeCard: View {
             Text(d.title).font(.subheadline.weight(.semibold))
             Text(d.advice).font(.footnote).foregroundStyle(Theme.dim)
         }
+    }
+}
+
+struct ModulesSection: View {
+    @EnvironmentObject var r: Recorder
+    @State private var copied = false
+    var body: some View {
+        VStack(spacing: 12) {
+            SectionTitle(text: "Celelalte module (experimental)").frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+            if let p = r.moduleProgress {
+                Card {
+                    ProgressView(value: p)
+                    Text("Caut module. Lasă contactul pus și motorul oprit.").font(.footnote).foregroundStyle(Theme.dim)
+                }
+            } else {
+                PrimaryButton(title: "Caută module", icon: "cpu") { r.findModules() }
+                    .disabled(r.phase != .engineOff).opacity(r.phase == .engineOff ? 1 : 0.4)
+                if r.phase != .engineOff { Text("Merge doar cu contactul pus și motorul oprit.").font(.footnote).foregroundStyle(Theme.dim) }
+            }
+            if r.modulesAt != nil {
+                if r.modules.isEmpty {
+                    Card { Text("Niciun modul nu a răspuns. Nu înseamnă că mașina nu are erori: multe folosesc un protocol pe care adaptorul nu îl poate citi așa.").font(.footnote) }
+                }
+                ForEach(r.modules) { m in
+                    Card {
+                        HStack {
+                            Text(m.name).font(.headline)
+                            Spacer()
+                            Text(m.address).font(.caption.monospaced()).foregroundStyle(Theme.dim)
+                        }
+                        if let codes = m.codes {
+                            if codes.isEmpty { Text("Niciun cod activ").font(.footnote).foregroundStyle(Theme.good) }
+                            ForEach(codes, id: \.self) { c in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(c).font(.title3.weight(.semibold).monospaced()).foregroundStyle(Theme.warn)
+                                    Text(DTC.info(String(c.prefix(5))).title).font(.caption).foregroundStyle(Theme.dim)
+                                }
+                            }
+                        } else {
+                            Text("A răspuns, dar nu a dat lista de coduri").font(.footnote).foregroundStyle(Theme.dim)
+                        }
+                    }
+                }
+                Button(copied ? "Copiat. Lipește în chat." : "Copiază pentru Claude") {
+                    UIPasteboard.general.string = Modules.prompt(r.modules, car: r.guestName, vin: r.guestVin, engineCodes: r.codes.map { "\($0.code) (\($0.status))" })
+                    copied = true
+                }
+                .frame(minHeight: 44).buttonStyle(.bordered)
+            }
+        }
+    }
+}
+
+struct GuestCarView: View {
+    @EnvironmentObject var r: Recorder
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Header(title: "Altă mașină", subtitle: "Lexusul tău rămâne neschimbat")
+                Card {
+                    SectionTitle(text: "Cum o cheamă")
+                    TextField("ex: Golf 5+ 2007, tata", text: Binding(get: { r.guestName }, set: { r.rename($0) })).autocorrectionDisabled()
+                    Text("Ținut minte după seria de șasiu.").font(.caption).foregroundStyle(Theme.dim)
+                }
+                Card {
+                    SectionTitle(text: "Ce am detectat")
+                    Text("Serie șasiu: \(r.guestVin.isEmpty ? "nu a fost trimisă" : r.guestVin)").font(.footnote)
+                    Text("Marcă: \(CarProfile.make(vin: r.guestVin) ?? "necunoscută")").font(.footnote)
+                    Text("Combustibil: \(r.engine?.trip.diesel.map { $0 ? "diesel" : "benzină sau altul" } ?? "nedeclarat")").font(.footnote)
+                }
+            }
+            .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 

@@ -102,6 +102,25 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(DTC.info("P1604").severity)
     }
 
+    func testModules() {
+        XCTAssertEqual(Modules.responder("77F027E00\r>"), "77F")
+        XCTAssertEqual(Modules.responder("7B8037F3E12\r>"), "7B8")
+        XCTAssertNil(Modules.responder("NO DATA\r>"))
+        XCTAssertEqual(Modules.uds("77F075902FF90101B09\r>"), ["B1010-1B"])
+        XCTAssertEqual(Modules.uds("77D035902FF\r>"), [])
+        XCTAssertNil(Modules.uds("77D037F1911\r>"))
+        XCTAssertEqual(Modules.uds("77F037F1978\r77F075902FF90101B09\r>"), ["B1010-1B"])
+        XCTAssertEqual(Modules.kwp("7B805580140 31E0\r>".replacingOccurrences(of: " ", with: "")), ["C0031"])
+    }
+
+    func testGuestReportIsNotLexus() {
+        var t = Trip(); t.vehicle = "Golf 5+"
+        let p = Report.prompt(t, car: "Lexus IS 250", history: [])
+        XCTAssertTrue(p.contains("MASINA: Golf 5+"))
+        XCTAssertFalse(p.contains("RAPORT 4GR-FSE"))
+        XCTAssertFalse(p.contains("MASINA: Lexus"))
+    }
+
     func testVIN() {
         let raw = "7E81014490201574155\r7E8215A5A5A38563936\r7E82241303031323334\r>"
         XCTAssertEqual(OBD.vin(raw), "WAUZZZ8V96A001234")

@@ -25,8 +25,8 @@ struct Health {
 
         let warm = s.filter(Analysis.closedLoop)
         let trims = warm.compactMap { x -> Double? in
-            guard let a = x.trim1, let b = x.trim2 else { return nil }
-            return max(abs(a), abs(b))
+            guard let a = x.trim1 else { return nil }
+            return max(abs(a), abs(x.trim2 ?? a))
         }
         if trims.count >= 60, let m = Analysis.avg(trims) {
             let p = m > 20 ? 25 : (m > 15 ? 18 : (m > 10 ? 10 : 0))

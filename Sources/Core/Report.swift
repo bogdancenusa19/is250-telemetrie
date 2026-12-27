@@ -13,10 +13,15 @@ enum Report {
         Nu inventa valori. Daca datele nu ajung, spune ce mai trebuie masurat.
         Note: trim = scurt + lung. bucla 2 = inchisa, 4 = deschisa (sarcina mare sau injectie taiata). Consumul e estimat din MAF corectat cu trim. Treapta e calculata, nu citita.
         """]
-        out.append("MASINA: \(car)")
+        if let v = trip.vehicle {
+            out.append("ATENTIE: aceasta NU este masina mea obisnuita, nu folosi presupuneri despre Lexus IS250.")
+            out.append("MASINA: \(v)")
+        } else {
+            out.append("MASINA: \(car)")
+        }
         let note = (trip.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         out.append("CE AM OBSERVAT: \(note.isEmpty ? "nimic notat" : note)")
-        let older = history.filter { $0.id != trip.id && $0.start < trip.start && $0.demo == trip.demo }.prefix(6)
+        let older = history.filter { $0.id != trip.id && $0.start < trip.start && $0.demo == trip.demo && $0.vehicle == trip.vehicle }.prefix(6)
         if !older.isEmpty {
             out.append("TURE ANTERIOARE (data | min | km | trim croaziera B1/B2 | coduri):")
             for t in older {
@@ -42,10 +47,11 @@ enum Report {
         var out: [String] = []
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
-        out.append("RAPORT 4GR-FSE (IS250 AWD)\(trip.demo ? " [DEMO, date simulate]" : "")")
+        let title = trip.vehicle.map { "RAPORT OBD: \($0)\(trip.diesel == true ? " (diesel)" : "")" } ?? "RAPORT 4GR-FSE (IS250 AWD)"
+        out.append(title + (trip.demo ? " [DEMO, date simulate]" : ""))
         out.append("Start: \(df.string(from: trip.start)) | durata \(f(trip.duration / 60, 1)) min | \(f(trip.distance, 1)) km")
         let l = trip.fuelLitres, d = trip.distance
-        out.append("Benzina estimata din MAF: \(f(l, 2)) L" + (d > 0.5 ? " | \(f(l / d * 100, 1)) L/100" : ""))
+        if !trip.guest { out.append("Benzina estimata din MAF: \(f(l, 2)) L" + (d > 0.5 ? " | \(f(l / d * 100, 1)) L/100" : "")) }
         out.append("PID-uri suportate: \(trip.supported.joined(separator: " "))")
 
         out.append("\n== ERORI ==")
@@ -68,6 +74,10 @@ enum Report {
         out.append("\n== REZUMAT ==")
         for i in Analysis.insights(trip) { out.append("- [\(tag(i.level))] \(i.title): \(i.value). \(i.detail)") }
         out.append(range("RPM", s.map { $0.rpm }, 0))
+        if trip.guest {
+            out.append(range("Presiune admisie kPa", s.compactMap { $0.map }, 0))
+            out.append(range("EGR comandat %", s.compactMap { $0.egr }, 0))
+        }
         out.append(range("Viteza km/h", s.map { $0.speed }, 0))
         out.append(range("Lichid racire C", s.compactMap { $0.coolant }, 0))
         out.append(range("IAT C", s.compactMap { $0.iat }, 0))
@@ -109,7 +119,7 @@ enum Report {
         }
         var gears = [Int: Int]()
         for x in s { if let g = Analysis.gear(rpm: x.rpm, speed: x.speed) { gears[g, default: 0] += 1 } }
-        if !gears.isEmpty { out.append("Secunde pe treapta (estimat): " + gears.keys.sorted().map { "\($0): \(gears[$0]!)" }.joined(separator: ", ")) }
+        if !gears.isEmpty && !trip.guest { out.append("Secunde pe treapta (estimat): " + gears.keys.sorted().map { "\($0): \(gears[$0]!)" }.joined(separator: ", ")) }
         if let p = trip.probe, !p.isEmpty {
             out.append("\n== SONDA TOYOTA (raspunsuri brute, de decodat) ==")
             out += p

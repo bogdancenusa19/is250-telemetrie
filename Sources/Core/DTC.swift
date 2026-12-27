@@ -107,6 +107,10 @@ struct CarProfile: Codable, Equatable {
         if w.hasPrefix("WDB") || w.hasPrefix("WDD") || w.hasPrefix("W1K") { return "Mercedes-Benz" }
         if w.hasPrefix("WVW") { return "Volkswagen" }
         if w.hasPrefix("WAU") { return "Audi" }
-        return nil
+        let more = ["WV1": "Volkswagen", "WV2": "Volkswagen", "TMB": "Skoda", "VSS": "Seat", "TRU": "Audi", "VF1": "Renault", "VF3": "Peugeot",
+                    "VF7": "Citroen", "ZFA": "Fiat", "UU1": "Dacia", "WF0": "Ford", "W0L": "Opel", "W0V": "Opel", "JMZ": "Mazda", "JHM": "Honda",
+                    "SHH": "Honda", "NLA": "Honda", "KMH": "Hyundai", "TMA": "Hyundai", "KNA": "Kia", "KNE": "Kia", "U5Y": "Kia", "YV1": "Volvo",
+                    "SAL": "Land Rover", "JN1": "Nissan", "SJN": "Nissan", "TSM": "Suzuki", "WME": "Smart", "WMW": "Mini", "WP0": "Porsche"]
+        return more[w]
     }
 }

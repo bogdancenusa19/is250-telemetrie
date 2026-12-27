@@ -22,6 +22,7 @@ struct Engine {
         s.st1 = v[0x06]; s.lt1 = v[0x07]; s.st2 = v[0x08]; s.lt2 = v[0x09]
         s.lambda1 = v[0x34] ?? v[0x24]; s.lambda2 = v[0x38] ?? v[0x28]; s.lambdaCmd = v[0x44]
         s.atf1 = atf1; s.atf2 = atf2
+        s.map = v[0x0B]; s.egr = v[0x2C]
         s.rear1 = v[0x15]; s.rear2 = v[0x19]; s.cat1 = v[0x3C]; s.cat2 = v[0x3E]; s.fuelStatus = v[0x03]; s.baro = v[0x33]
         return s
     }
@@ -65,7 +66,7 @@ struct Engine {
         if let c = s.coolant, c < 60, s.rpm > 4000 { event("turat la rece", "\(Int(s.rpm)) rpm la \(Int(c)) C", s, every: 30) }
         if let c = s.coolant, c > 103 { event("supraincalzire", "lichid \(Int(c)) C", s, every: 60) }
         if let v = s.volts, v < 12.8 { event("tensiune mica", "\(Analysis.f(v, 2)) V cu motorul pornit", s, every: 120) }
-        if let r = s.rail, r < 3, s.load > 60 { event("presiune rampa mica", "\(Analysis.f(r)) MPa la sarcina \(Int(s.load))%", s, every: 10) }
+        if !trip.guest, let r = s.rail, r < 3, s.load > 60 { event("presiune rampa mica", "\(Analysis.f(r)) MPa la sarcina \(Int(s.load))%", s, every: 10) }
     }
 
     mutating func mark(_ note: String, t: Double) {

@@ -8,6 +8,7 @@ struct Sample: Codable {
     var lambda1: Double?, lambda2: Double?, lambdaCmd: Double?, rear1: Double?, rear2: Double?
     var cat1: Double?, cat2: Double?, fuelStatus: Double?, baro: Double?
     var atf1: Double?, atf2: Double?
+    var map: Double?, egr: Double?
     /// Decelerare cu injectia taiata
     var fuelCut: Bool { (lambdaCmd ?? 1) < 0.77 && (lambda1 ?? 1) > 1.15 }
     var trim1: Double? { st1 == nil && lt1 == nil ? nil : (st1 ?? 0) + (lt1 ?? 0) }
@@ -39,6 +40,10 @@ struct Trip: Codable, Identifiable {
     var readiness: [String]?
     var mil: Bool?
     var note: String?
+    /// nil = Lexusul; altfel numele masinii scanate
+    var vehicle: String?
+    var diesel: Bool?
+    var guest: Bool { vehicle != nil }
     var duration: Double { samples.last?.t ?? 0 }
     var distance: Double {
         var d = 0.0

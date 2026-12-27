@@ -34,14 +34,15 @@ enum Analysis {
         return s.maf / theoretical * 100
     }
 
-    static func closedLoop(_ s: Sample) -> Bool { s.fuelStatus == 2 && (s.coolant ?? 0) > 75 && s.trim1 != nil && s.trim2 != nil }
+    static func closedLoop(_ s: Sample) -> Bool { s.fuelStatus == 2 && (s.coolant ?? 0) > 75 && s.trim1 != nil }
 
     static func trimRows(_ samples: [Sample], _ groups: [(String, (Sample) -> Bool)]) -> [TrimRow] {
         let valid = samples.filter(closedLoop)
         return groups.compactMap { pair -> TrimRow? in
             let (label, test) = pair
             let g = valid.filter(test)
-            guard g.count >= 5, let a = avg(g.compactMap { $0.trim1 }), let b = avg(g.compactMap { $0.trim2 }) else { return nil }
+            guard g.count >= 5, let a = avg(g.compactMap { $0.trim1 }) else { return nil }
+            let b = avg(g.compactMap { $0.trim2 }) ?? a
             return TrimRow(label: label, seconds: g.count, bank1: a, bank2: b)
         }
     }
@@ -109,7 +110,15 @@ enum Analysis {
                 detail: gap > 5 ? "Diferență mare între bănci: injector, admisie sau vacuum pe o parte."
                     : (worst > 10 ? trimAdvice(zones) : "Corecțiile sunt în limite.")))
         } else {
-            out.append(Insight(level: .info, title: "Amestec pe bănci", value: "aștept date", detail: "Se măsoară doar cu motorul cald și în buclă închisă."))
+            if !trip.guest || s.contains(where: { $0.trim1 != nil }) { out.append(Insight(level: .info, title: "Amestec pe bănci", value: "aștept date", detail: "Se măsoară doar cu motorul cald și în buclă închisă.")) }
+        }
+
+        // restul sunt reglate pe 4GR-FSE; la alta masina ramane doar ce e valabil peste tot
+        if trip.guest {
+            if let v = last.volts {
+                out.append(Insight(level: v < 13.0 || v > 15.0 ? .warn : .good, title: "Încărcare", value: "\(f(v, 2)) V", detail: "Tensiune la ECU."))
+            }
+            return out
         }
 
         let drops = trip.events.filter { $0.kind == "avans" }
