@@ -76,13 +76,13 @@ enum Power {
         let pulls = trip.pulls ?? []
         out.append("Acceleratii: \(pulls.isEmpty ? "niciuna" : "t | durata s | km/h | rpm max | CP @rpm | Nm @rpm")")
         for p in pulls {
-            out.append("\(Report.clock(p.t)) | \(f(p.seconds)) | \(f(p.fromSpeed, 0))-\(f(p.toSpeed, 0)) | \(f(p.maxRPM, 0)) | \(f(p.hp, 0)) @\(f(p.hpRPM, 0)) | \(f(p.nm, 0)) @\(f(p.nmRPM, 0))")
+            out.append("\(Report.clock(p.t)) | \(f(p.seconds, 1)) | \(f(p.fromSpeed, 0))-\(f(p.toSpeed, 0)) | \(f(p.maxRPM, 0)) | \(f(p.hp, 0)) @\(f(p.hpRPM, 0)) | \(f(p.nm, 0)) @\(f(p.nmRPM, 0))")
         }
         let shifts = trip.shifts ?? []
         out.append("Schimbari in sus (\(shifts.count)): t | treapta (estimat) | rpm inainte>dupa | durata aprox s | clapeta% | km/h")
         // cele mai tari intai, ca sa nu se piarda la limita
         for s in shifts.sorted(by: { $0.throttle > $1.throttle }).prefix(30).sorted(by: { $0.t < $1.t }) {
-            out.append("\(Report.clock(s.t)) | \(s.from.map(String.init) ?? "?")>\(s.to.map(String.init) ?? "?") | \(f(s.fromRPM, 0))>\(f(s.toRPM, 0)) | \(f(s.seconds)) | \(f(s.throttle, 0)) | \(f(s.speed, 0))")
+            out.append("\(Report.clock(s.t)) | \(s.from.map(String.init) ?? "?")>\(s.to.map(String.init) ?? "?") | \(f(s.fromRPM, 0))>\(f(s.toRPM, 0)) | \(f(s.seconds, 1)) | \(f(s.throttle, 0)) | \(f(s.speed, 0))")
         }
         return out
     }
